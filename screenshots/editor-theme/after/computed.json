@@ -1,0 +1,74 @@
+{
+  "compose-light": {
+    "scrollerFont": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    "editorBoxFont": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    "editorBoxBg": "rgb(23, 24, 27)",
+    "codeEditorBg": null,
+    "lineColor": "rgb(248, 248, 242)",
+    "termBg": "rgba(0, 0, 0, 0)",
+    "jetbrainsCheck": true,
+    "jetbrainsLoaded": [
+      "400 U+0-FF, U+131, U+152"
+    ]
+  },
+  "compose-edit-light": {
+    "scrollerFont": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    "editorBoxFont": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    "editorBoxBg": "rgb(23, 24, 27)",
+    "codeEditorBg": null,
+    "lineColor": "rgb(248, 248, 242)",
+    "termBg": "rgba(0, 0, 0, 0)",
+    "jetbrainsCheck": true,
+    "jetbrainsLoaded": [
+      "400 U+0-FF, U+131, U+152"
+    ]
+  },
+  "globalenv-light": {
+    "scrollerFont": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    "editorBoxFont": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    "editorBoxBg": "rgb(44, 47, 56)",
+    "codeEditorBg": null,
+    "lineColor": "rgb(248, 248, 242)",
+    "termBg": null,
+    "jetbrainsCheck": true,
+    "jetbrainsLoaded": [
+      "400 U+0-FF, U+131, U+152"
+    ]
+  },
+  "compose-dark": {
+    "scrollerFont": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    "editorBoxFont": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    "editorBoxBg": "rgb(23, 24, 27)",
+    "codeEditorBg": null,
+    "lineColor": "rgb(248, 248, 242)",
+    "termBg": "rgba(0, 0, 0, 0)",
+    "jetbrainsCheck": true,
+    "jetbrainsLoaded": [
+      "400 U+0-FF, U+131, U+152"
+    ]
+  },
+  "compose-edit-dark": {
+    "scrollerFont": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    "editorBoxFont": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    "editorBoxBg": "rgb(23, 24, 27)",
+    "codeEditorBg": null,
+    "lineColor": "rgb(248, 248, 242)",
+    "termBg": "rgba(0, 0, 0, 0)",
+    "jetbrainsCheck": true,
+    "jetbrainsLoaded": [
+      "400 U+0-FF, U+131, U+152"
+    ]
+  },
+  "globalenv-dark": {
+    "scrollerFont": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    "editorBoxFont": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    "editorBoxBg": "rgb(44, 47, 56)",
+    "codeEditorBg": null,
+    "lineColor": "rgb(248, 248, 242)",
+    "termBg": null,
+    "jetbrainsCheck": true,
+    "jetbrainsLoaded": [
+      "400 U+0-FF, U+131, U+152"
+    ]
+  }
+}
