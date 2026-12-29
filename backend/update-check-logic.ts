@@ -1,0 +1,257 @@
+/**
+ * Pure logic for the update checker. No database / socket / docker imports here,
+ * so it can be unit tested with a fake `exec`.
+ */
+
+export type ExecFn = (cmd : string, args : string[], cwd? : string) => Promise<string>;
+
+export type ContainerStatus = "update" | "current" | "skipped" | "error";
+
+export interface ContainerUpdate {
+    service : string;
+    container : string;
+    image : string;
+    status : ContainerStatus;
+    reason? : string;
+    localDigest? : string;
+    remoteDigest? : string;
+}
+
+export interface GitUpdate {
+    repo : string;
+    behind : number;
+    error? : string;
+}
+
+export interface StackUpdateResult {
+    stack : string;
+    checkedAt : number;
+    containers : ContainerUpdate[];
+    git : GitUpdate[];
+    updateAvailable : boolean;
+}
+
+export interface AutoUpdateFlags {
+    /** "stack/service" -> true */
+    containers : Record<string, boolean>;
+    /** stack -> true: git pull flagged stacks */
+    git : Record<string, boolean>;
+}
+
+export const DEFAULT_INTERVAL_HOURS = 6;
+
+export interface ComposePsRow {
+    Service : string;
+    Name : string;
+    Image : string;
+    ID : string;
+}
+
+/**
+ * Parse `docker compose ps --format json` output (NDJSON or a JSON array).
+ */
+export function parseComposePs(stdout : string) : ComposePsRow[] {
+    const rows : ComposePsRow[] = [];
+    for (const line of stdout.split("\n")) {
+        if (!line.trim()) {
+            continue;
+        }
+        try {
+            const obj = JSON.parse(line);
+            for (const row of Array.isArray(obj) ? obj : [ obj ]) {
+                if (row && row.Service && row.Image) {
+                    rows.push(row);
+                }
+            }
+        } catch (e) {
+            // ignore non-JSON lines
+        }
+    }
+    return rows;
+}
+
+/**
+ * Validate the configured interval; fall back to the default for anything unusable.
+ */
+export function normalizeIntervalHours(value : unknown) : number {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 1) {
+        return DEFAULT_INTERVAL_HOURS;
+    }
+    return Math.min(Math.floor(n), 24 * 30);
+}
+
+/**
+ * Is a new check due?
+ */
+export function isCheckDue(lastCheck : number | null, now : number, intervalHours : unknown) : boolean {
+    if (!lastCheck) {
+        return true;
+    }
+    return now - lastCheck >= normalizeIntervalHours(intervalHours) * 3600 * 1000;
+}
+
+/**
+ * Images that are pinned by digest cannot move, so they are never "outdated".
+ */
+export function isPinnedByDigest(image : string) : boolean {
+    return image.includes("@sha256:");
+}
+
+/**
+ * Compare one container's local digests with the registry digest.
+ * A multi-arch image is recorded locally by its index digest, so a plain "is the
+ * remote digest one of the local RepoDigests" check is enough.
+ */
+export function compareDigests(localRepoDigests : string[], remoteDigest : string) : ContainerStatus {
+    const local = localRepoDigests.map((d) => d.split("@")[1] ?? d);
+    return local.includes(remoteDigest) ? "current" : "update";
+}
+
+/**
+ * Check every container of a stack against its registry tag.
+ * Locally built images and digest-pinned images are skipped; failures are reported
+ * as "error" and never as "update".
+ */
+export async function checkContainers(exec : ExecFn, rows : ComposePsRow[], cwd : string) : Promise<ContainerUpdate[]> {
+    const out : ContainerUpdate[] = [];
+    const remoteCache = new Map<string, Promise<string>>();
+
+    for (const row of rows) {
+        const item : ContainerUpdate = {
+            service: row.Service,
+            container: row.Name,
+            image: row.Image,
+            status: "error",
+        };
+        out.push(item);
+
+        if (isPinnedByDigest(row.Image)) {
+            item.status = "skipped";
+            item.reason = "pinned by digest";
+            continue;
+        }
+
+        try {
+            // Container -> image id -> repo digests
+            const imageId = (await exec("docker", [ "inspect", "--format", "{{.Image}}", row.ID ], cwd)).trim();
+            const digestJson = (await exec("docker", [ "image", "inspect", "--format", "{{json .RepoDigests}}", imageId ], cwd)).trim();
+            const repoDigests : string[] = JSON.parse(digestJson || "null") ?? [];
+            if (repoDigests.length === 0) {
+                item.status = "skipped";
+                item.reason = "built locally (no registry digest)";
+                continue;
+            }
+
+            if (!remoteCache.has(row.Image)) {
+                remoteCache.set(row.Image, exec("docker", [ "buildx", "imagetools", "inspect", row.Image, "--format", "{{json .Manifest.Digest}}" ], cwd)
+                    .then((s) => JSON.parse(s.trim())));
+            }
+            const remoteDigest = await remoteCache.get(row.Image) as string;
+            if (typeof remoteDigest !== "string" || !remoteDigest.startsWith("sha256:")) {
+                throw new Error("unexpected registry response");
+            }
+
+            item.localDigest = repoDigests[0].split("@")[1];
+            item.remoteDigest = remoteDigest;
+            item.status = compareDigests(repoDigests, remoteDigest);
+        } catch (e) {
+            item.status = "error";
+            item.reason = e instanceof Error ? e.message.split("\n")[0].slice(0, 200) : "unknown error";
+        }
+    }
+    return out;
+}
+
+/**
+ * `git fetch` and count how many commits the upstream is ahead of HEAD.
+ */
+export async function checkGitRepo(exec : ExecFn, repo : string, dir : string) : Promise<GitUpdate> {
+    try {
+        await exec("git", [ "-c", "safe.directory=*", "fetch", "--quiet" ], dir);
+        const n = parseInt((await exec("git", [ "-c", "safe.directory=*", "rev-list", "--count", "HEAD..@{u}" ], dir)).trim(), 10);
+        if (Number.isNaN(n)) {
+            throw new Error("unexpected git output");
+        }
+        return { repo,
+            behind: n };
+    } catch (e) {
+        return { repo,
+            behind: 0,
+            error: e instanceof Error ? e.message.split("\n")[0].slice(0, 200) : "unknown error" };
+    }
+}
+
+export function buildStackResult(stack : string, checkedAt : number, containers : ContainerUpdate[], git : GitUpdate[]) : StackUpdateResult {
+    return {
+        stack,
+        checkedAt,
+        containers,
+        git,
+        updateAvailable: containers.some((c) => c.status === "update") || git.some((g) => g.behind > 0),
+    };
+}
+
+/**
+ * Human readable summary used for the badge tooltip.
+ */
+export function describeUpdates(result : StackUpdateResult | undefined) : string {
+    if (!result || !result.updateAvailable) {
+        return "";
+    }
+    const parts : string[] = [];
+    const services = result.containers.filter((c) => c.status === "update").map((c) => c.service);
+    if (services.length > 0) {
+        parts.push("New image: " + [ ...new Set(services) ].join(", "));
+    }
+    const behind = result.git.filter((g) => g.behind > 0);
+    if (behind.length > 0) {
+        parts.push("Git behind: " + behind.map((g) => `${g.repo} (${g.behind})`).join(", "));
+    }
+    return parts.join("; ");
+}
+
+/**
+ * Decide what to auto-update for a stack. Nothing happens unless the global
+ * switch is on, and only individually flagged containers / stacks are touched.
+ */
+export function planAutoUpdate(globalOn : boolean, flags : AutoUpdateFlags, result : StackUpdateResult) : { services : string[], pullGit : boolean } {
+    if (globalOn !== true) {
+        return { services: [],
+            pullGit: false };
+    }
+    const services = [ ...new Set(result.containers
+        .filter((c) => c.status === "update" && flags.containers[`${result.stack}/${c.service}`] === true)
+        .map((c) => c.service)) ];
+    const pullGit = flags.git[result.stack] === true && result.git.some((g) => g.behind > 0);
+    return { services,
+        pullGit };
+}
+
+export function emptyFlags() : AutoUpdateFlags {
+    return {
+        containers: {},
+        git: {},
+    };
+}
+
+/**
+ * Return a copy of flags with one flag changed. Disabled flags are removed.
+ */
+export function withFlag(flags : AutoUpdateFlags, kind : "container" | "git", stack : string, service : string | null, enabled : boolean) : AutoUpdateFlags {
+    const next : AutoUpdateFlags = {
+        containers: { ...flags.containers },
+        git: { ...flags.git },
+    };
+    const map = kind === "git" ? next.git : next.containers;
+    const key = kind === "git" ? stack : `${stack}/${service}`;
+    if (kind === "container" && !service) {
+        throw new Error("service is required");
+    }
+    if (enabled) {
+        map[key] = true;
+    } else {
+        delete map[key];
+    }
+    return next;
+}

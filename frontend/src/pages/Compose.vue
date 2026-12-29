@@ -4,6 +4,7 @@
             <h1 v-if="isAdd" class="mb-3">{{ $t("compose") }}</h1>
             <h1 v-else class="mb-3">
                 <Uptime :stack="globalStack" :pill="true" /> {{ stack.name }}
+                <span v-if="globalStack?.updateAvailable" class="badge bg-warning text-dark ms-2 fs-6 align-middle" :title="globalStack.updateInfo">{{ $t("updateAvailable") }}</span>
                 <span v-if="$root.agentCount > 1 && endpoint !== ''" class="agent-name">
                     ({{ endpointDisplay }})
                 </span>

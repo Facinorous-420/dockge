@@ -3,6 +3,7 @@
         <Uptime :stack="stack" :fixed-width="true" class="me-2" />
         <div class="title">
             <span>{{ stackName }}</span>
+            <span v-if="stack.updateAvailable" class="badge bg-warning text-dark ms-2 update-badge" :title="stack.updateInfo" data-testid="update-badge">{{ $t("updateAvailable") }}</span>
         </div>
     </router-link>
 </template>

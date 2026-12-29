@@ -19,6 +19,7 @@ import {
 import { InteractiveTerminal, Terminal } from "./terminal";
 import childProcessAsync from "promisify-child-process";
 import { Settings } from "./settings";
+import { describeUpdates, StackUpdateResult } from "./update-check-logic";
 
 export interface DeleteOptions {
     deleteStackFiles: boolean
@@ -37,6 +38,9 @@ export class Stack {
     protected combinedTerminal? : Terminal;
 
     protected static managedStackList: Map<string, Stack> = new Map();
+
+    /** Set by the update checker: latest update-check result of a stack */
+    static updateInfoProvider? : (name : string) => StackUpdateResult | undefined;
 
     constructor(server : DockgeServer, name : string, composeYAML? : string, composeENV? : string, skipFSOperations = false) {
         this.name = name;
@@ -91,6 +95,8 @@ export class Stack {
             isManagedByDockge: this.isManagedByDockge,
             composeFileName: this._composeFileName,
             endpoint,
+            updateAvailable: Stack.updateInfoProvider?.(this.name)?.updateAvailable === true,
+            updateInfo: describeUpdates(Stack.updateInfoProvider?.(this.name)),
         };
     }
 
@@ -643,6 +649,39 @@ export class Stack {
             throw new Error("Failed to restart, please check the terminal output for more information.");
         }
         return exitCode;
+    }
+
+    /**
+     * Headless update used by auto-update (no terminal / socket).
+     * Pulls and recreates only the given services; optionally git pull + rebuild first.
+     */
+    async autoUpdate(services : string[], pullGit : boolean) {
+        const run = async (args : string[]) => {
+            await childProcessAsync.spawn("docker", args, {
+                cwd: this.path,
+                encoding: "utf-8",
+            });
+        };
+
+        if (pullGit) {
+            for (const repo of await this.getGitBuildRepos()) {
+                await childProcessAsync.spawn("git", [ "-c", "safe.directory=*", "pull", "--ff-only" ], {
+                    cwd: path.join(this.path, repo),
+                    encoding: "utf-8",
+                });
+            }
+            await run(this.getComposeOptions("build"));
+        }
+
+        if (services.length > 0) {
+            await run(this.getComposeOptions("pull", ...services));
+        }
+
+        // Only restart what is already running
+        await this.updateStatus();
+        if (this.status === RUNNING) {
+            await run(this.getComposeOptions("up", "-d", "--remove-orphans", ...services));
+        }
     }
 
     async joinCombinedTerminal(socket: DockgeSocket) {

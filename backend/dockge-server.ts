@@ -16,6 +16,7 @@ import { MainSocketHandler } from "./socket-handlers/main-socket-handler";
 import { SocketHandler } from "./socket-handler";
 import { Settings } from "./settings";
 import checkVersion from "./check-version";
+import { UpdateChecker } from "./update-checker";
 import dayjs from "dayjs";
 import { R } from "redbean-node";
 import { genSecret, isDev, LooseObject } from "../common/util-common";
@@ -75,6 +76,7 @@ export class DockgeServer {
      * Show Setup Page
      */
     needSetup = false;
+    updateChecker = new UpdateChecker(this);
 
     jwtSecret : string = "";
 
@@ -404,6 +406,8 @@ export class DockgeServer {
             });
 
             checkVersion.startInterval();
+
+            this.updateChecker.start().catch((e) => log.error("update-checker", e));
         });
 
         gracefulShutdown(this.httpServer, {
