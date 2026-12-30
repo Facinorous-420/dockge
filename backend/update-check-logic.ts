@@ -255,3 +255,54 @@ export function withFlag(flags : AutoUpdateFlags, kind : "container" | "git", st
     }
     return next;
 }
+
+/**
+ * Names of the services that have a running container, from `docker compose ps --format json`
+ * (without -a). Services stopped on purpose are not in the set.
+ */
+export function parseRunningServices(stdout : string) : Set<string> {
+    const running = new Set<string>();
+    for (const line of stdout.split("\n")) {
+        if (!line.trim()) {
+            continue;
+        }
+        try {
+            const obj = JSON.parse(line);
+            for (const row of Array.isArray(obj) ? obj : [ obj ]) {
+                if (row && row.Service && (row.State === undefined || row.State === "running")) {
+                    running.add(row.Service);
+                }
+            }
+        } catch (e) {
+            // ignore non-JSON lines
+        }
+    }
+    return running;
+}
+
+/**
+ * The compose commands auto-update runs after the git pull. Only the named services are ever
+ * pulled, built or recreated: `up` always has `--no-deps` and explicit services, never
+ * `--remove-orphans`, and is never bare. Services that are not running are left alone.
+ */
+export function buildAutoUpdateCommands(
+    compose : (command : string, ...args : string[]) => string[],
+    opts : { services : string[], buildServices : string[], running : Set<string> },
+) : string[][] {
+    const buildServices = [ ...new Set(opts.buildServices) ];
+    const pullServices = [ ...new Set(opts.services) ].filter((s) => !buildServices.includes(s));
+    const cmds : string[][] = [];
+
+    if (pullServices.length > 0) {
+        cmds.push(compose("pull", ...pullServices));
+    }
+    if (buildServices.length > 0) {
+        cmds.push(compose("build", ...buildServices));
+    }
+
+    const upServices = [ ...pullServices, ...buildServices ].filter((s) => opts.running.has(s));
+    if (upServices.length > 0) {
+        cmds.push(compose("up", "-d", "--no-deps", ...upServices));
+    }
+    return cmds;
+}

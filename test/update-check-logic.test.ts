@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
     buildStackResult, checkContainers, checkGitRepo, compareDigests, describeUpdates, emptyFlags,
     isCheckDue, normalizeIntervalHours, parseComposePs, planAutoUpdate, withFlag, ExecFn,
+    buildAutoUpdateCommands, parseRunningServices,
 } from "../backend/update-check-logic";
 
 const A = "sha256:" + "a".repeat(64);
@@ -136,4 +137,56 @@ test("withFlag toggles on and off without mutating the input", () => {
     assert.deepEqual(on.containers, { "s/web": true });
     assert.deepEqual(withFlag(on, "container", "s", "web", false).containers, {});
     assert.throws(() => withFlag(base, "container", "s", null, true));
+});
+
+const compose = (...a : [string, ...string[]]) => [ "compose", "-p", "demo", ...a ];
+
+test("buildAutoUpdateCommands: image path touches only flagged running services, --no-deps, no --remove-orphans", () => {
+    const cmds = buildAutoUpdateCommands(compose, { services: [ "web", "db" ],
+        buildServices: [],
+        running: new Set([ "web", "db", "cache" ]) });
+    assert.deepEqual(cmds, [
+        [ "compose", "-p", "demo", "pull", "web", "db" ],
+        [ "compose", "-p", "demo", "up", "-d", "--no-deps", "web", "db" ],
+    ]);
+    assert.ok(!cmds.flat().includes("--remove-orphans"));
+});
+
+test("buildAutoUpdateCommands: git path builds and recreates only the repo build services", () => {
+    const cmds = buildAutoUpdateCommands(compose, { services: [],
+        buildServices: [ "app" ],
+        running: new Set([ "app", "db" ]) });
+    assert.deepEqual(cmds, [
+        [ "compose", "-p", "demo", "build", "app" ],
+        [ "compose", "-p", "demo", "up", "-d", "--no-deps", "app" ],
+    ]);
+    assert.ok(!cmds.flat().includes("--remove-orphans"));
+});
+
+test("buildAutoUpdateCommands: services stopped on purpose are skipped, never a bare up", () => {
+    const cmds = buildAutoUpdateCommands(compose, { services: [ "web" ],
+        buildServices: [ "app" ],
+        running: new Set([ "web" ]) });
+    assert.deepEqual(cmds, [
+        [ "compose", "-p", "demo", "pull", "web" ],
+        [ "compose", "-p", "demo", "build", "app" ],
+        [ "compose", "-p", "demo", "up", "-d", "--no-deps", "web" ],
+    ]);
+    assert.deepEqual(buildAutoUpdateCommands(compose, { services: [],
+        buildServices: [],
+        running: new Set([ "web" ]) }), []);
+    const none = buildAutoUpdateCommands(compose, { services: [ "web" ],
+        buildServices: [],
+        running: new Set() });
+    assert.ok(none.every((c) => c[3] !== "up"));
+});
+
+test("parseRunningServices: only running containers count", () => {
+    const out = [
+        JSON.stringify({ Service: "web",
+            State: "running" }),
+        JSON.stringify({ Service: "db",
+            State: "exited" }),
+    ].join("\n");
+    assert.deepEqual([ ...parseRunningServices(out) ], [ "web" ]);
 });
