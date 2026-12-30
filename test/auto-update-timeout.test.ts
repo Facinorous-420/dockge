@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnCapped, commandTimeoutMs, GIT_TIMEOUT_MS, COMPOSE_TIMEOUT_MS, BUILD_TIMEOUT_MS, describeTimeout } from "../backend/auto-update";
+import { spawnCapped, childEnv, commandTimeoutMs, GIT_TIMEOUT_MS, COMPOSE_TIMEOUT_MS, BUILD_TIMEOUT_MS, describeTimeout } from "../backend/auto-update";
 
 const alive = (pid : number) => {
     try {
@@ -59,6 +59,8 @@ test("a normal command still resolves and a failing one still reports its exit c
 });
 
 test("git never waits for input: prompt env is disabled", async () => {
-    const out = await spawnCapped("sh", [ "-c", "echo $GIT_TERMINAL_PROMPT $GIT_ASKPASS" ]);
-    assert.equal(out.trim(), "0 true");
+    const env = childEnv("git");
+    assert.equal(`${env.GIT_TERMINAL_PROMPT} ${env.GIT_ASKPASS}`, "0 true");
+    // docker/compose children are not given git settings (they get the UI terminal environment)
+    assert.equal((await spawnCapped("sh", [ "-c", "echo [$GIT_TERMINAL_PROMPT]" ])).trim(), process.env.GIT_TERMINAL_PROMPT === undefined ? "[]" : `[${process.env.GIT_TERMINAL_PROMPT}]`);
 });

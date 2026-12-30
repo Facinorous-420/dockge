@@ -3,6 +3,7 @@
  * so it can be unit tested with a fake `exec`.
  */
 
+import { scrub } from "./scrub";
 import { RegistryLookupError, parseImageRef } from "./registry-digest";
 import { containerNeedsUpdate, shortDigest } from "../common/update-status";
 import { mapLimit } from "./update-sweep";
@@ -494,7 +495,7 @@ export const AUTO_LAST_MAX_ENTRIES = 200;
 export const AUTO_LAST_MAX_MESSAGE = 400;
 
 export function clampAutoMessage(message : string) : string {
-    const m = message.replace(/\s+/g, " ").trim();
+    const m = scrub(message).replace(/\s+/g, " ").trim();
     return m.length > AUTO_LAST_MAX_MESSAGE ? m.slice(0, AUTO_LAST_MAX_MESSAGE - 3) + "..." : m;
 }
 

@@ -4,6 +4,8 @@
  */
 import { spawn } from "child_process";
 import path from "path";
+import { commandEnv } from "./command-env";
+import { scrub } from "./scrub";
 import { AUTO_LAST_MAX_ENTRIES, AUTO_LAST_MAX_MESSAGE, boundAutoLast, buildAutoUpdateCommands, parseRunningServices } from "./update-check-logic";
 
 /** What the last auto update of a stack did. Shown in the Dockge log and on the stack page. */
@@ -20,9 +22,43 @@ const STDOUT_KEEP = 256 * 1024;
 const STDERR_KEEP = 16 * 1024;
 const REASON_MAX = 400;
 
-/** Remove credentials from URLs ("https://user:token@host") before text goes to a log or the UI. */
-export function scrub(text : string) : string {
-    return text.replace(/:\/\/[^@\s/]+@/g, "://***@");
+export { scrub };
+
+const ANSI_RE = /\u001b\[[0-9;?]*[A-Za-z]/g;
+/** Build progress lines (BuildKit "#7 DONE 0.1s", "#8 CACHED", "#9 [internal] ...", "#4 sha256:...") say nothing about why a build failed. */
+const NOISE_RE = /^#\d+\s+(DONE|CACHED|\[|sha256:|resolve |transferring |exporting |naming |unpacking |extracting )/;
+/** BuildKit prefixes RUN output with "#5 0.613 ": step number and seconds. The text after it is what says why the build failed. */
+const BUILDKIT_PREFIX_RE = /^#\d+\s+(?:\d+(?:\.\d+)?(?:\s+|$))?/;
+const REASON_RE = /error|failed|denied|not found|no such|cannot|unable|fatal|unauthorized|refused|timeout|timed out|exit code/i;
+
+/**
+ * The last few meaningful lines of a command's output, joined with " | ", for the stack page and the log.
+ * Strips colour codes, blank lines, build progress noise and URL credentials. Lines that look like an error
+ * win over the plain last lines. Nothing is added: "buildx" shows up only if the output itself says it.
+ */
+export function failureTail(output : string, lines = 4) : string {
+    const all = scrub(output.replace(ANSI_RE, "")).split(/\r\n|\r|\n/)
+        .map((l) => l.trim())
+        .filter((l) => !NOISE_RE.test(l))
+        .map((l) => l.replace(BUILDKIT_PREFIX_RE, "").trim())
+        .filter((l) => l && !/^-{3,}$/.test(l));
+    const errors = all.filter((l) => REASON_RE.test(l));
+    return (errors.length > 0 ? errors : all).slice(-lines).join(" | ").slice(-REASON_MAX);
+}
+
+/**
+ * The environment of an auto update child. Docker/compose get exactly what the UI terminal gives them
+ * (commandEnv); only git gets extra settings so it can never wait for a password or a host key prompt.
+ */
+export function childEnv(cmd : string) : Record<string, string> {
+    const env = commandEnv();
+    if (cmd !== "git") {
+        return env;
+    }
+    return { ...env,
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_ASKPASS: "true",
+        GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || "ssh -o BatchMode=yes" };
 }
 
 /** Hard limits per command, so a hung git pull or a stuck build can never block the update checker forever. */
@@ -40,7 +76,21 @@ export function commandTimeoutMs(cmd : string, args : string[]) : number {
     return args.includes("build") ? BUILD_TIMEOUT_MS : COMPOSE_TIMEOUT_MS;
 }
 
-const verbOf = (args : string[]) => args.find((a) => !a.startsWith("-") && a !== "safe.directory=*" && a !== "compose") ?? "";
+/** Options of docker compose / git that take a separate value, so the value is not mistaken for the command. */
+const VALUE_OPTIONS = new Set([ "--env-file", "-f", "--file", "-p", "--project-name", "--profile", "--project-directory", "--parallel", "-c", "-C" ]);
+
+/** The command word of a docker compose / git argument list: skips options and their values (`--env-file ../global.env`). */
+export function verbOf(args : string[]) : string {
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (VALUE_OPTIONS.has(a)) {
+            i++;
+        } else if (!a.startsWith("-") && a !== "compose") {
+            return a;
+        }
+    }
+    return "";
+}
 
 /** Short reason for a command that hit its limit, e.g. "git pull timed out after 2 min". */
 export function describeTimeout(cmd : string, args : string[], ms : number) : string {
@@ -81,10 +131,7 @@ export function spawnCapped(cmd : string, args : string[], cwd? : string, option
         };
         const child = spawn(cmd, args, { cwd,
             detached: true,
-            env: { ...process.env,
-                GIT_TERMINAL_PROMPT: "0",
-                GIT_ASKPASS: "true",
-                GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || "ssh -o BatchMode=yes" },
+            env: childEnv(cmd),
             stdio: [ "ignore", "pipe", "pipe" ] });
         const killGroup = (signal : NodeJS.Signals) => {
             try {
@@ -126,7 +173,7 @@ export function spawnCapped(cmd : string, args : string[], cwd? : string, option
                 done(() => resolve(out));
                 return;
             }
-            const tail = scrub((err.trim() || out.trim()).split("\n").slice(-4).join(" | ")).slice(-REASON_MAX);
+            const tail = failureTail(err.trim() || out.trim());
             done(() => reject(new Error(scrub(`${cmd} ${verbOf(args)} ${signal ? "was killed by " + signal : "exited with code " + code}${tail ? ": " + tail : ""}`.replace(/\s+/g, " ")))));
         });
     });
