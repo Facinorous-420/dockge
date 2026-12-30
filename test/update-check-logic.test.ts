@@ -263,3 +263,99 @@ test("global switch: off plans nothing even with flags on; on plans only flagged
     flags = setFlagIfEnabled(true, flags, "container", "s", "db", true);
     assert.deepEqual(planAutoUpdate(true, flags, result).services.sort(), [ "db", "web" ]);
 });
+
+// ---- Round 2: bulk flags, double gate, apply path ----
+import { applyAutoUpdates, setAllFlags, KnownStack } from "../backend/update-check-logic";
+import { bulkButtonsVisible } from "../frontend/src/update-ui";
+
+const KNOWN : KnownStack[] = [
+    { name: "web",
+        services: [ "app", "db" ],
+        hasGit: true },
+    { name: "tools",
+        services: [ "x" ],
+        hasGit: false },
+];
+
+function updResult(stack : string, service : string, behind = 0) {
+    return buildStackResult(stack, 1, [ { service,
+        container: stack + "-" + service,
+        image: "i",
+        status: "update" } ], behind ? [ { repo: ".",
+        behind } ] : []);
+}
+
+test("setAllFlags enable sets every known container and git flag", () => {
+    const next = setAllFlags(true, emptyFlags(), KNOWN, true);
+    assert.deepEqual(next.containers, { "web/app": true,
+        "web/db": true,
+        "tools/x": true });
+    assert.deepEqual(next.git, { web: true });
+});
+
+test("setAllFlags disable clears every flag", () => {
+    const on = setAllFlags(true, emptyFlags(), KNOWN, true);
+    assert.deepEqual(setAllFlags(true, on, KNOWN, false), emptyFlags());
+});
+
+test("setAllFlags is refused while global is off, with a clear error", () => {
+    assert.throws(() => setAllFlags(false, emptyFlags(), KNOWN, true), /global Auto update switch/);
+    assert.throws(() => setAllFlags(false, emptyFlags(), KNOWN, false), /Auto update is off/);
+});
+
+test("bulk buttons are only visible while the global switch is on, and follow it live", () => {
+    assert.equal(bulkButtonsVisible({ autoUpdate: true }), true);
+    assert.equal(bulkButtonsVisible({ autoUpdate: false }), false);
+    assert.equal(bulkButtonsVisible({}), false);
+    assert.equal(bulkButtonsVisible(null), false);
+});
+
+test("planner plans nothing when global is off, even with all flags stored on", () => {
+    const flags = setAllFlags(true, emptyFlags(), KNOWN, true);
+    assert.deepEqual(planAutoUpdate(false, flags, updResult("web", "app", 2)), { services: [],
+        pullGit: false });
+});
+
+test("apply path applies nothing when global is off, even with stored flags on", async () => {
+    const flags = setAllFlags(true, emptyFlags(), KNOWN, true);
+    const calls : string[] = [];
+    const applied = await applyAutoUpdates([ updResult("web", "app", 2) ], async () => false, async () => flags, async (s) => {
+        calls.push(s);
+    });
+    assert.deepEqual(calls, []);
+    assert.deepEqual(applied, []);
+});
+
+test("apply path stops when global is switched off between plan and apply", async () => {
+    const flags = setAllFlags(true, emptyFlags(), KNOWN, true);
+    let reads = 0;
+    const calls : string[] = [];
+    await applyAutoUpdates([ updResult("web", "app"), updResult("tools", "x") ], async () => ++reads <= 1, async () => flags, async (s) => {
+        calls.push(s);
+    });
+    assert.deepEqual(calls, [ "web" ]);
+});
+
+test("apply path respects a flag cleared after planning, and only touches flagged services", async () => {
+    let flags = withFlag(emptyFlags(), "container", "web", "app", true);
+    const calls : string[][] = [];
+    const r = buildStackResult("web", 1, [
+        { service: "app",
+            container: "a",
+            image: "i",
+            status: "update" },
+        { service: "db",
+            container: "d",
+            image: "i",
+            status: "update" },
+    ], []);
+    await applyAutoUpdates([ r ], async () => true, async () => flags, async (_s, services) => {
+        calls.push(services);
+    });
+    assert.deepEqual(calls, [ [ "app" ] ]);
+    flags = emptyFlags();
+    await applyAutoUpdates([ r ], async () => true, async () => flags, async (_s, services) => {
+        calls.push(services);
+    });
+    assert.equal(calls.length, 1);
+});

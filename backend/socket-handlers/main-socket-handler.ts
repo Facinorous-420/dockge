@@ -391,6 +391,27 @@ export class MainSocketHandler extends SocketHandler {
             }
         });
 
+        // Bulk: set every known container and git flag at once (one call, refused while global is off)
+        socket.on("setAllAutoUpdateFlags", async (enabled : unknown, callback) => {
+            try {
+                checkLogin(socket);
+                if (typeof enabled !== "boolean") {
+                    throw new ValidationError("Invalid value");
+                }
+                const count = await server.updateChecker.setAllFlags(enabled);
+                log.info("auto-update", `Bulk: Auto update ${enabled ? "enabled" : "disabled"} for all known containers and git stacks (${count} flags)`);
+                if (socket.userID) {
+                    server.io.to(socket.userID.toString()).emit("updateStatusChanged");
+                }
+                callback({
+                    ok: true,
+                    msg: "Saved",
+                });
+            } catch (e) {
+                callbackError(e, callback);
+            }
+        });
+
         // Disconnect all other socket clients of the user
         socket.on("disconnectOtherSocketClients", async () => {
             try {

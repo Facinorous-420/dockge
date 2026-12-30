@@ -7,6 +7,10 @@
                     <label class="form-check-label" for="autoUpdate">{{ $t("autoUpdate") }}</label>
                 </div>
                 <div class="form-text">{{ $t("autoUpdateHint") }}</div>
+                <div v-if="bulkVisible" class="mt-2 d-flex gap-2">
+                    <button id="enableAll-btn" class="btn btn-outline-primary btn-sm" type="button" :disabled="!bulkVisible" @click="$refs.confirmEnableAll.show()">{{ $t("enableAll") }}</button>
+                    <button id="disableAll-btn" class="btn btn-outline-secondary btn-sm" type="button" :disabled="!bulkVisible" @click="setAll(false)">{{ $t("disableAll") }}</button>
+                </div>
             </div>
 
             <div class="my-4">
@@ -23,12 +27,23 @@
                 {{ status.checking ? $t("checking") : lastCheckText }}
             </span>
         </div>
+
+        <Confirm ref="confirmEnableAll" btn-style="btn-danger" :yes-text="$t('enableAll')" :no-text="$t('cancel')" @yes="setAll(true)">
+            {{ $t("enableAllConfirm") }}
+        </Confirm>
     </div>
 </template>
 
 <script>
+import Confirm from "../Confirm.vue";
+import { bulkButtonsVisible } from "../../update-ui";
+
 export default {
     name: "Updates",
+
+    components: {
+        Confirm,
+    },
 
     data() {
         return {
@@ -51,6 +66,9 @@ export default {
         },
         settingsLoaded() {
             return this.$parent.$parent.$parent.settingsLoaded;
+        },
+        bulkVisible() {
+            return bulkButtonsVisible(this.settings);
         },
         lastCheckText() {
             return this.status.lastCheck ? this.$t("lastChecked", [ new Date(this.status.lastCheck).toLocaleString() ]) : this.$t("neverChecked");
@@ -77,6 +95,12 @@ export default {
                 if (res.ok) {
                     this.status = res.data;
                 }
+            });
+        },
+
+        setAll(enabled) {
+            this.$root.getSocket().emit("setAllAutoUpdateFlags", enabled, (res) => {
+                this.$root.toastRes(res);
             });
         },
 

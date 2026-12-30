@@ -353,3 +353,67 @@ export function stackUpdateFields(result : StackUpdateResult | undefined) : { up
         updateInfo: describeUpdates(result),
     };
 }
+
+export interface KnownStack {
+    name : string;
+    services : string[];
+    /** true when the stack has git build contexts */
+    hasGit : boolean;
+}
+
+/**
+ * Set every known per-container flag and per-stack git flag in one go.
+ * Refuses while the global Auto update switch is off. Disabling clears every flag, known or stale.
+ */
+export function setAllFlags(globalOn : boolean, flags : AutoUpdateFlags, stacks : KnownStack[], enabled : boolean) : AutoUpdateFlags {
+    if (globalOn !== true) {
+        throw new Error("Auto update is off: turn on the global Auto update switch in Settings first");
+    }
+    if (!enabled) {
+        return emptyFlags();
+    }
+    const next : AutoUpdateFlags = {
+        containers: { ...flags.containers },
+        git: { ...flags.git },
+    };
+    for (const s of stacks) {
+        for (const svc of s.services) {
+            next.containers[`${s.name}/${svc}`] = true;
+        }
+        if (s.hasGit) {
+            next.git[s.name] = true;
+        }
+    }
+    return next;
+}
+
+/**
+ * Apply planned updates. The global switch and the flags are re-read for every stack right
+ * before applying, so turning Auto update off (or a flag off) between plan and apply wins.
+ */
+export async function applyAutoUpdates(
+    results : StackUpdateResult[],
+    readGlobalOn : () => Promise<boolean>,
+    readFlags : () => Promise<AutoUpdateFlags>,
+    apply : (stack : string, services : string[], pullGit : boolean) => Promise<void>,
+    onError? : (stack : string, e : unknown) => void,
+) : Promise<string[]> {
+    const applied : string[] = [];
+    for (const result of results) {
+        const globalOn = await readGlobalOn();
+        if (globalOn !== true) {
+            break;
+        }
+        const plan = planAutoUpdate(globalOn, await readFlags(), result);
+        if (plan.services.length === 0 && !plan.pullGit) {
+            continue;
+        }
+        try {
+            await apply(result.stack, plan.services, plan.pullGit);
+            applied.push(result.stack);
+        } catch (e) {
+            onError?.(result.stack, e);
+        }
+    }
+    return applied;
+}
