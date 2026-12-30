@@ -4,6 +4,7 @@ import { defineComponent } from "vue";
 import jwtDecode from "jwt-decode";
 import { Terminal } from "@xterm/xterm";
 import { AgentSocket } from "../../../common/agent-socket";
+import { StatsFeed } from "../stats-feed";
 
 let socket : Socket;
 
@@ -35,6 +36,12 @@ export default defineComponent({
             composeTemplate: "",
 
             stackList: {},
+
+            // Live container stats of the stack page that is open, key "<endpoint>:<stack>"
+            containerStatsFeed: new StatsFeed(),
+
+            // Counts completed logins (password, token, auto login), so pages can act after a reconnect's login
+            loginSerial: 0,
 
             // All stack list from all agents
             allAgentStackList: {} as Record<string, object>,
@@ -246,6 +253,8 @@ export default defineComponent({
                 console.log("disconnect");
                 this.socketIO.connectionErrorMsg = `${this.$t("Lost connection to the socket server. Reconnecting...")}`;
                 this.socketIO.connected = false;
+                // The numbers are not live any more
+                this.containerStatsFeed.clear();
             });
 
             socket.on("connect_error", (err) => {
@@ -284,6 +293,10 @@ export default defineComponent({
                     return;
                 }
                 terminal.write(data);
+            });
+
+            agentSocket.on("containerStats", (res : { endpoint? : string, stack : string, stats : Record<string, object | null> }) => {
+                this.containerStatsFeed.set((res.endpoint ?? "") + ":" + res.stack, res.stats as never);
             });
 
             agentSocket.on("stackList", (res) => {
@@ -434,7 +447,7 @@ export default defineComponent({
         },
 
         afterLogin() {
-
+            this.loginSerial++;
         },
 
         bindTerminal(endpoint : string, terminalName : string, terminal : Terminal) {

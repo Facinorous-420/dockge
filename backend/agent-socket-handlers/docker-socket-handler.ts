@@ -3,6 +3,7 @@ import { log } from "../log";
 import { DockgeServer } from "../dockge-server";
 import { callbackError, callbackResult, checkLogin, DockgeSocket, ValidationError } from "../util-server";
 import { DeleteOptions, Stack } from "../stack";
+import { checkStatsStack, StatsSubscriptionError } from "../container-stats";
 import { AgentSocket } from "../../common/agent-socket";
 
 export class DockerSocketHandler extends AgentSocketHandler {
@@ -316,6 +317,48 @@ export class DockerSocketHandler extends AgentSocketHandler {
                 callbackResult({
                     ok: true,
                     serviceStatusList,
+                }, callback);
+            } catch (e) {
+                callbackError(e, callback);
+            }
+        });
+
+        // Live container stats: subscribe while the stack page is open, unsubscribe on leave (or disconnect)
+        agentSocket.on("subscribeContainerStats", async (stackName : unknown, callback) => {
+            try {
+                checkLogin(socket);
+
+                // Valid name, and a real stack directory in the stacks dir (managed by Dockge); else nothing starts
+                try {
+                    await checkStatsStack(server.stacksDir, stackName);
+                    server.containerStatsHub.subscribe(stackName as string, socket.id, (payload) => {
+                        socket.emitAgent("containerStats", { ...payload });
+                    });
+                } catch (e) {
+                    if (e instanceof StatsSubscriptionError) {
+                        throw new ValidationError(e.message);
+                    }
+                    throw e;
+                }
+                callbackResult({
+                    ok: true,
+                }, callback);
+            } catch (e) {
+                callbackError(e, callback);
+            }
+        });
+
+        agentSocket.on("unsubscribeContainerStats", async (stackName : unknown, callback) => {
+            try {
+                checkLogin(socket);
+
+                if (typeof(stackName) !== "string") {
+                    throw new ValidationError("Stack name must be a string");
+                }
+
+                server.containerStatsHub.unsubscribe(stackName, socket.id);
+                callbackResult({
+                    ok: true,
                 }, callback);
             } catch (e) {
                 callbackError(e, callback);
