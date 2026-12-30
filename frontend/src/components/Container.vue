@@ -1,10 +1,10 @@
 <template>
     <div class="shadow-box big-padding mb-3 container">
-        <div class="row">
-            <div class="col-5">
-                <h4>{{ name }}</h4>
-                <div class="image mb-2">
-                    <span class="me-1">{{ imageName }}:</span><span class="tag">{{ imageTag }}</span>
+        <div class="card-main">
+            <div class="card-info">
+                <h4 class="card-name" :title="name">{{ name }}</h4>
+                <div class="image mb-2" :title="imageName + ':' + imageTag">
+                    <span class="image-name">{{ imageName }}</span><span class="image-sep">:</span><span class="tag">{{ imageTag }}</span>
                 </div>
                 <div v-if="!isEditMode && badge.kind !== 'none'" class="mt-2" data-testid="update-status">
                     <span class="badge me-1" :class="badge.kind === 'update' ? 'bg-warning text-dark' : 'bg-secondary'" :title="badge.tooltip">{{ updateStatusText }}</span>
@@ -18,9 +18,9 @@
                     </a>
                 </div>
             </div>
-            <div class="col-7">
+            <div class="card-actions">
                 <div class="function">
-                    <div v-if="!isEditMode && autoUpdateEnabled" class="btn-group me-2" role="group">
+                    <div v-if="!isEditMode && autoUpdateEnabled" class="btn-group" role="group">
                         <button
                             class="btn btn-normal auto-toggle"
                             :class="{ 'is-on': autoUpdateOn }"
@@ -33,7 +33,7 @@
                             {{ $t("autoUpdateShort") }}: {{ autoUpdateOn ? $t("On") : $t("Off") }}
                         </button>
                     </div>
-                    <div class="btn-group me-2" role="group">
+                    <div class="btn-group" role="group">
                         <router-link v-if="!isEditMode && isRunning" class="btn btn-normal" :to="terminalRouteLink" disabled="">
                             <font-awesome-icon icon="terminal" />
                             Bash
@@ -451,21 +451,86 @@ export default defineComponent({
 @import "../styles/vars";
 
 .container {
-    .image {
-        font-size: 0.8rem;
-        color: #6c757d;
-        .tag {
-            color: #33383b;
-        }
+    .card-main {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        gap: 0.75rem 1rem;
+    }
+
+    // Info block shrinks (min-width: 0) so long text never pushes into the buttons.
+    .card-info {
+        flex: 1 1 14rem;
+        min-width: 0;
+    }
+
+    .card-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    // Badges (status, ports, update) wrap as a row and may not exceed the info block.
+    .card-info .badge {
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        vertical-align: bottom;
+    }
+
+    // Buttons sit on the right when there is room and wrap onto their own row when there is not.
+    .card-actions {
+        flex: 0 1 auto;
+        margin-left: auto;
+        min-width: 0;
+        max-width: 100%;
     }
 
     .function {
-        align-content: center;
         display: flex;
-        height: 100%;
-        width: 100%;
+        flex-wrap: wrap;
         align-items: center;
-        justify-content: end;
+        justify-content: flex-end;
+        gap: 0.5rem;
+        min-height: 36px;
+
+        .btn-group {
+            max-width: 100%;
+        }
+
+        .btn {
+            white-space: nowrap;
+        }
+    }
+
+    .image {
+        display: flex;
+        min-width: 0;
+        font-size: 0.8rem;
+        color: #6c757d;
+
+        .image-name {
+            flex: 0 1 auto;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .image-sep {
+            flex: 0 0 auto;
+            margin-right: 0.25rem;
+        }
+
+        .tag {
+            flex: 0 1 auto;
+            min-width: 0;
+            max-width: 60%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            color: #33383b;
+        }
     }
 
     .stats {
