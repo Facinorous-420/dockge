@@ -8,7 +8,6 @@ A fancy, easy-to-use and reactive self-hosted docker compose.yaml stack-oriented
 
 [![GitHub Repo stars](https://img.shields.io/github/stars/louislam/dockge?logo=github&style=flat)](https://github.com/louislam/dockge) [![Docker Pulls](https://img.shields.io/docker/pulls/louislam/dockge?logo=docker)](https://hub.docker.com/r/louislam/dockge/tags) [![Docker Image Version (latest semver)](https://img.shields.io/docker/v/louislam/dockge/latest?label=docker%20image%20ver.)](https://hub.docker.com/r/louislam/dockge/tags) [![GitHub last commit (branch)](https://img.shields.io/github/last-commit/louislam/dockge/master?logo=github)](https://github.com/louislam/dockge/commits/master/)
 
-<img src="https://github.com/louislam/dockge/assets/1336778/26a583e1-ecb1-4a8d-aedf-76157d714ad7" width="900" alt="" />
 
 View Video: https://youtu.be/AWAlOQeNpgU?t=48
 
@@ -37,11 +36,15 @@ This is a fork of [louislam/dockge](https://github.com/louislam/dockge) (via [Dr
 
 The update checker tells you when a stack has something newer to run. Auto update (optional, off by default) can then apply it for the containers you pick. The checker is read-only: it never changes a container. Both are added in this fork and are not in upstream Dockge.
 
+The screenshots in this section come from a test harness that renders the real frontend with made-up demo data (fictional stacks, no live Dockge, no real hosts). The stack-page screenshots hide the compose.yaml editor column.
+
 #### Update checker
 
-- **How often:** every 6 hours by default. Change it in **Settings > Updates** ("Check for updates every": a number plus minutes, hours or days; minimum 5 minutes, maximum 30 days). It is stored in seconds (an older hours value is converted automatically) and re-read every minute, so no restart is needed. Check now shows progress ("Checking... 3/12") and "Last checked 5 min ago". Results are stored and survive a restart. After any update (stack Update, the per-container Update button, auto update) the stack is re-checked at once, so badges clear without a reload. Hovering a badge shows why: the short local and registry digests and when it was checked.
-- **Check now:** the button in **Settings > Updates** runs a check straight away and shows when the last one finished.
-- **Images:** for each container, Dockge compares the digest of the image it is running with the digest the registry currently serves for the same tag. It asks the registry directly over HTTPS (anonymous pull token, then a manifest request), so `docker buildx` is not needed. This works with registries that follow the Docker Registry v2 API and allow anonymous pulls, such as Docker Hub, `ghcr.io`, `lscr.io` and `quay.io`. A request times out after 15 seconds.
+- **How often:** every 6 hours by default. Change it in **Settings > Updates** ("Check for updates every": a number plus minutes, hours or days; minimum 5 minutes, maximum 30 days). It is stored in seconds (an older hours value is converted automatically) and re-read every minute, so no restart is needed.
+- **Check now:** the button in **Settings > Updates** runs a check straight away. It shows progress ("Checking... 3/12") and, afterwards, "Last checked 5 min ago". Results are stored and survive a restart.
+- **After an update:** the stack Update, the per-container Update button and auto update each re-check the stack at once, so its badges clear without a reload.
+- **Why a badge:** hover a badge to see why it is there: the short local and registry digests (for an image) or the number of commits behind (for a git repo), and when it was checked.
+- **Images:** for each container, Dockge compares the digest of the image it is running with the digest the registry currently serves for the same tag. It asks the registry directly over HTTPS (anonymous pull token, then a manifest request), so `docker buildx` is not needed for the check. This works with registries that follow the Docker Registry v2 API and allow anonymous pulls, such as Docker Hub, `ghcr.io`, `lscr.io` and `quay.io`. A request times out after 15 seconds.
 - **What is not reported as an update:**
 	- Rate limited (for example anonymous Docker Hub pulls), timeout, registry down, or a private image that needs a login: shown as "Update check unavailable" with the reason, and tried again at the next check. It is never treated as an update. Dockge does not use registry credentials yet, so private images stay in this state.
 	- Image or tag not found, or an unexpected answer: shown as "Update check failed" with the reason.
@@ -54,13 +57,39 @@ The update checker tells you when a stack has something newer to run. Auto updat
 
 Badges always show, whatever the auto update settings are:
 
-- **Stack list:** a small "Update" pill to the left of the active / inactive / exited pill. Hover for what is new.
+- **Stack list:** a small up-arrow icon to the left of the active / inactive / exited badge. Hover it for what is new.
 - **Stack page:** an "Update available" badge next to the stack name.
 - **Container card:** an "Update available" badge on each container that has a newer image, or that is built from a git repo that is behind.
 
 <picture>
-	<source media="(prefers-color-scheme: dark)" srcset="docs/images/update-list-dark.png">
-	<img src="docs/images/update-list-light.png" width="320" alt="Stack list with Update badges to the left of the status badges">
+	<source media="(prefers-color-scheme: dark)" srcset="docs/images/stack-list-dark.png">
+	<img src="docs/images/stack-list-light.png" width="250" alt="Stack list: an update icon on three stacks, and the active, exited and inactive badges">
+</picture>
+
+#### Container cards
+
+Each service of a stack page is a card (the same layout for one container or many):
+
+- **CPU ring:** CPU in percent of one core, so the number can go over 100 on a multi-core host (the ring itself stops at a full circle). Above 80 % the ring changes to a warning colour, above 95 % to a danger colour, both with a "!".
+- **MEM:** memory in use (without the page cache), with a bar against the memory limit when the container has one.
+- **R, W, up and down:** disk read, disk written, network sent and network received. These are totals since the container started, not rates.
+- **Dashes** instead of numbers when the container is stopped or no recent sample has arrived.
+- The numbers are live only while the stack page is open: Dockge polls about every 4 seconds and stops when you leave the page. The feed is read-only (it only reads Docker's stats; it never starts, stops or changes anything).
+- **Image line:** the image and tag, or "Built from ./app" for a service that has a `build:` and no `image:`. A service with both shows the image with "built locally".
+- **Buttons** are below the info: Bash, Restart and Stop while it runs (Start when stopped), the per-container **Update** button, and the **Auto** toggle (only while the global Auto update switch is on).
+
+The **Update** button on a card is enabled only when that container has an update. It pulls the new image and recreates only that one service (`docker compose pull <service>`, then `docker compose up -d --no-deps <service>`), and the stack is re-checked afterwards. It does not touch other services and never uses `--remove-orphans`. A stopped service is pulled and recreated with `up --no-start`, so it stays stopped. For a service built from a git repo the button is disabled: use the stack's Update menu instead (see "Git-based stacks" above).
+
+<picture>
+	<source media="(prefers-color-scheme: dark)" srcset="docs/images/stack-containers-dark.png">
+	<img src="docs/images/stack-containers-light.png" width="520" alt="Stack page with three container cards: CPU ring, memory, disk and network totals, an Update available badge, the Update button and the Auto toggle">
+</picture>
+
+A service that is built from a git repo shows "Built from ./app" and, on the stack page, an extra **Auto (git)** toggle next to the stack buttons:
+
+<picture>
+	<source media="(prefers-color-scheme: dark)" srcset="docs/images/stack-repo-built-dark.png">
+	<img src="docs/images/stack-repo-built-light.png" width="690" alt="Stack page with a repo-built service: Built from ./app, the Auto (git) toggle and the line Auto updated 14:02">
 </picture>
 
 #### Auto update
@@ -69,33 +98,40 @@ Off by default. An image service needs **two** switches, and a service built fro
 
 1. The global **Auto update** switch in **Settings > Updates**.
 2. The container's own **Auto: On/Off** toggle on its stack page.
-3. For a service built from a git repo only: the stack's **Auto (git): On/Off** toggle (it appears on git stacks, next to the per-container toggles).
+3. For a service built from a git repo only: the stack's **Auto (git): On/Off** toggle (it appears on git stacks, next to the stack buttons).
 
 The **Auto (git)** toggle alone never rebuilds anything: it only allows the repo to be pulled for the services that also have their own toggle on. A git-built service with its own toggle on but **Auto (git)** off is skipped, and the stack page says why.
 
 The toggles on the stack page only appear while the global switch is on. **Enable all** and **Disable all** in Settings > Updates set every container and git toggle at once (they also only appear while the global switch is on, and Enable all asks you to confirm). Turning the global switch off keeps your toggles but stops all updates; Disable all clears them.
 
 <picture>
-	<source media="(prefers-color-scheme: dark)" srcset="docs/images/update-settings-dark.png">
-	<img src="docs/images/update-settings-light.png" width="720" alt="Settings > Updates with the Auto update switch, Enable all and Disable all">
+	<source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-updates-dark.png">
+	<img src="docs/images/settings-updates-light.png" width="720" alt="Settings > Updates: the Auto update switch, Enable all and Disable all, the check interval with its unit, and Check now">
 </picture>
 
+While a check runs, Check now shows a spinner and the progress:
+
 <picture>
-	<source media="(prefers-color-scheme: dark)" srcset="docs/images/update-stack-dark.png">
-	<img src="docs/images/update-stack-light.png" width="720" alt="Stack page with per-container Update available badges and Auto toggles">
+	<source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-checking-dark.png">
+	<img src="docs/images/settings-checking-light.png" width="720" alt="Settings > Updates while a check is running: Checking... 3/6">
 </picture>
 
 What it does after a check finds an update:
 
 - Only containers whose own toggle is on are touched. Other containers in the stack, and the services they depend on, are left alone: for an image service it runs `docker compose pull <service>` and then `docker compose up -d --no-deps <service>`, never a bare `up` and never `--remove-orphans`.
 - Only services that are running are redeployed. A service you stopped stays stopped. A stopped git-built service is still rebuilt, and the result says so ("rebuilt, container is stopped; start it to use the new build").
-- A locally built image is never pulled. For a git-built service (global switch, the stack's **Auto (git)** toggle and the service's own toggle all on) Dockge runs `git pull --ff-only` in its repo, then `docker compose build <service>` and `docker compose up -d --no-deps <service>` for the flagged services only (this needs the `docker buildx` plugin). Without all three switches a git stack is never pulled or rebuilt.
-- Auto update of a git stack **refuses to run** (nothing is pulled or rebuilt) when the repo has uncommitted changes to tracked files, is on a detached HEAD, has no upstream branch, or has diverged from its upstream (it only fast-forwards). The reason is shown on the stack page.
-- The stack page shows the last result under the stack header: "Auto updated 14:02", "Auto update skipped: <reason>" or, in red, "Auto update failed: <reason>". At most the last 200 stacks are remembered, and the message is shortened to 400 characters.
+- A locally built image is never pulled. For a git-built service (global switch, the stack's **Auto (git)** toggle and the service's own toggle all on) Dockge runs `git pull --ff-only` in its repo, then `docker compose build <service>` and `docker compose up -d --no-deps <service>` for the flagged services only. The build needs the `docker buildx` plugin; without it the update fails with a clear message and nothing is pulled or rebuilt.
+- A git update **refuses to run** (nothing is pulled or rebuilt) when the repo has uncommitted changes to tracked files, is on a detached HEAD, has no upstream branch (shown as a git rev-list error), or has diverged from its upstream (it only fast-forwards). The reason is shown on the stack page.
+- The stack page shows the last result under the Containers heading: "Auto updated 14:02", "Auto update skipped: <reason>" or, in red, "Auto update failed: <reason>". At most the last 200 stacks are remembered, and the message is shortened to 400 characters.
 - Every command has a hard time limit: git 2 minutes, `compose pull` and `up` 10 minutes, `compose build` 30 minutes. A command that hangs (for example a git server waiting for credentials) is stopped, along with everything it started, and the stack shows "Auto update failed: git pull timed out after 2 min". Git never prompts for a password or key.
 - If the lookup failed or is unknown, nothing is redeployed.
 - If the stack is busy with an action started from the UI, the stack is skipped until the next check.
 - Every auto update, skip and failure is written to the Dockge log under `auto-update` (for example with `docker logs` on the Dockge container), with the stack, the services and the reason.
+
+<picture>
+	<source media="(prefers-color-scheme: dark)" srcset="docs/images/stack-single-failed-dark.png">
+	<img src="docs/images/stack-single-failed-light.png" width="520" alt="A one-container stack with the full button set and a red line: Auto update failed">
+</picture>
 
 Known limits: a git repo shared by several stacks shows its "behind" badge on each of them; a build context that is a symlink out of the stack folder is built as is; and git hooks in the repo run during `git pull`. Only enable auto update for repos you trust.
 
@@ -106,8 +142,6 @@ Known limits: a git repo shared by several stacks shows its "behind" badge on ea
 3. Pick one low-stakes container (something you can lose for a minute and that is easy to roll back), and turn on its **Auto** toggle on the stack page.
 4. Watch the Dockge log after the next check, or after **Check now**, and confirm that only that container was updated.
 5. Add more containers one at a time. Use **Enable all** only when you really want everything updated unattended.
-
-The screenshots above come from the real frontend components rendered with made-up demo data (no live Dockge), so the stack names are fictional.
 
 ### From the Dracrius fork
 
@@ -150,12 +184,10 @@ These have since been merged upstream as well; the changes listed under them are
 - 🏪 Convert `docker run ...` commands into `compose.yaml`
 - 📙 File based structure - Dockge won't kidnap your compose files, they are stored on your drive as usual. You can interact with them using normal `docker compose` commands
 
-<img src="https://github.com/louislam/dockge/assets/1336778/cc071864-592e-4909-b73a-343a57494002" width=300 />
 
 - 🚄 Reactive - Everything is just responsive. Progress (Pull/Up/Down) and terminal output are in real-time
 - 🐣 Easy-to-use & fancy UI - If you love Uptime Kuma's UI/UX, you will love this one too
 
-![](https://github.com/louislam/dockge/assets/1336778/89fc1023-b069-42c0-a01c-918c495f1a6a)
 
 ## 🔧 How to Install
 
@@ -275,15 +307,7 @@ docker compose pull && docker compose up -d
 
 ## Screenshots
 
-![](https://github.com/louislam/dockge/assets/1336778/e7ff0222-af2e-405c-b533-4eab04791b40)
-
-
-![](https://github.com/louislam/dockge/assets/1336778/7139e88c-77ed-4d45-96e3-00b66d36d871)
-
-![](https://github.com/louislam/dockge/assets/1336778/f019944c-0e87-405b-a1b8-625b35de1eeb)
-
-![](https://github.com/louislam/dockge/assets/1336778/a4478d23-b1c4-4991-8768-1a7cad3472e3)
-
+Screenshots of this fork's UI are in [Update checker and auto update](#update-checker-and-auto-update).
 
 ## Motivations
 
