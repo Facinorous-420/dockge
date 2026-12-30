@@ -66,6 +66,7 @@ function mockFetch(handler : (c : Call) => { status : number, headers? : Record<
             ok: r.status >= 200 && r.status < 300,
             headers: { get: (k : string) => r.headers?.[k.toLowerCase()] ?? null },
             text: async () => r.body ?? "",
+            arrayBuffer: async () => new TextEncoder().encode(r.body ?? "").buffer as ArrayBuffer,
             json: async () => JSON.parse(r.body ?? "{}"),
         };
     };
@@ -131,4 +132,48 @@ test("fetchRemoteDigest: failures map to clear reasons and never return a digest
     const { fn } = mockFetch((c) => (c.url.includes("/token") ? { status: 401 } : { status: 401,
         headers: { "www-authenticate": "Bearer realm=\"https://ghcr.io/token\",service=\"ghcr.io\"" } }));
     assert.equal((await fetchRemoteDigest("ghcr.io/foo/private", fn).then(() => null, (e) => e))?.kind, "needs-login");
+});
+
+test("fetchRemoteDigest: network failures name the real cause, not just 'fetch failed'", async () => {
+    const reject = (cause : unknown) : FetchFn => async () => {
+        const e = new TypeError("fetch failed");
+        (e as { cause? : unknown }).cause = cause;
+        throw e;
+    };
+    const run = async (fn : FetchFn) => fetchRemoteDigest("ghcr.io/foo/bar:v2", fn).then(() => null, (e) => e as RegistryLookupError);
+
+    const dns = await run(reject(Object.assign(new Error("getaddrinfo ENOTFOUND ghcr.io"), { code: "ENOTFOUND" })));
+    assert.equal(dns?.kind, "unavailable");
+    assert.match(dns?.message ?? "", /ENOTFOUND/);
+
+    const tls = await run(reject(Object.assign(new Error("self-signed certificate"), { code: "DEPTH_ZERO_SELF_SIGNED_CERT" })));
+    assert.match(tls?.message ?? "", /DEPTH_ZERO_SELF_SIGNED_CERT/);
+
+    const refused = await run(reject(Object.assign(new Error("connect ECONNREFUSED 10.0.0.1:443"), { code: "ECONNREFUSED" })));
+    assert.match(refused?.message ?? "", /ECONNREFUSED/);
+
+    // no code: use the cause message, one line, bounded, and never a URL
+    const odd = await run(reject(new Error("weird failure https://u:secret@host/x?token=abc\nsecond line")));
+    assert.match(odd?.message ?? "", /weird failure/);
+    assert.doesNotMatch(odd?.message ?? "", /secret|token=abc|second line|https?:/);
+
+    // no cause at all keeps the old behaviour
+    const bare = await run(async () => {
+        throw new TypeError("fetch failed");
+    });
+    assert.match(bare?.message ?? "", /fetch failed/);
+});
+
+test("fetchRemoteDigest: digest fallback hashes the raw bytes", async () => {
+    const bytes = Uint8Array.from([ 0x7b, 0xff, 0xfe, 0x7d ]);
+    const fn : FetchFn = async (_u, init) => ({
+        status: 200,
+        ok: true,
+        headers: { get: () => null },
+        text: async () => "decoded-differently",
+        json: async () => ({}),
+        arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    });
+    const { createHash } = await import("node:crypto");
+    assert.equal(await fetchRemoteDigest("ghcr.io/foo/bar:v2", fn), "sha256:" + createHash("sha256").update(bytes).digest("hex"));
 });

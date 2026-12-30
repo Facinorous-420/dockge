@@ -217,3 +217,13 @@ test("badge data does not depend on auto update: update is detected and describe
     assert.equal(stackUpdateFields(result).updateAvailable, true);
     assert.equal(stackUpdateFields(undefined).updateAvailable, false);
 });
+
+test("compareDigests: only digests of the image's own repo count when the image is known", () => {
+    // Same digest recorded for a different repo must not make nginx look current
+    assert.equal(compareDigests([ "other/thing@" + A, "nginx@" + B ], A, "nginx"), "update");
+    assert.equal(compareDigests([ "other/thing@" + A, "nginx@" + A ], A, "nginx:1.27"), "current");
+    assert.equal(compareDigests([ "docker.io/library/nginx@" + A ], A, "nginx"), "current");
+    assert.equal(compareDigests([ "ghcr.io/foo/bar@" + A ], A, "ghcr.io/foo/bar:v2"), "current");
+    // Nothing matches the repo name (mirror / retag): fall back to any-digest match
+    assert.equal(compareDigests([ "mirror/x@" + A ], A, "nginx"), "current");
+});

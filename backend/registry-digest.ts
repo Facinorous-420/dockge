@@ -8,6 +8,7 @@ export interface FetchResponse {
     status : number;
     ok : boolean;
     headers : { get(name : string) : string | null };
+    arrayBuffer() : Promise<ArrayBuffer>;
     text() : Promise<string>;
     json() : Promise<unknown>;
 }
@@ -100,6 +101,20 @@ function statusError(status : number, what : string) : RegistryLookupError {
     return new RegistryLookupError("unexpected", `unexpected registry response (HTTP ${status}) for ${what}`);
 }
 
+/** Short, single-line, URL-free cause of a failed fetch (undici hides it in e.cause). */
+function networkCause(e : unknown) : string {
+    const cause = e instanceof Error ? (e as { cause? : unknown }).cause : undefined;
+    const c = (cause && typeof cause === "object" ? cause : {}) as { code? : unknown, message? : unknown };
+    const code = typeof c.code === "string" ? c.code : "";
+    const msg = typeof c.message === "string" ? c.message : "";
+    let text = code && msg && !msg.includes(code) ? `${code}: ${msg}` : (msg || code);
+    if (!text) {
+        text = e instanceof Error ? e.message : "unknown";
+    }
+    // One line, no URLs (they could carry credentials or tokens)
+    return text.split("\n")[0].replace(/\b[a-z][a-z0-9+.-]*:\/\/\S*/gi, "").replace(/\s+/g, " ").trim().slice(0, 100) || "unknown";
+}
+
 function wrapNetwork(e : unknown) : RegistryLookupError {
     if (e instanceof RegistryLookupError) {
         return e;
@@ -108,7 +123,7 @@ function wrapNetwork(e : unknown) : RegistryLookupError {
     if (name === "TimeoutError" || name === "AbortError") {
         return new RegistryLookupError("timeout", "registry timed out");
     }
-    return new RegistryLookupError("unavailable", "registry not reachable: " + (e instanceof Error ? e.message.split("\n")[0].slice(0, 100) : "unknown"));
+    return new RegistryLookupError("unavailable", "registry not reachable: " + networkCause(e));
 }
 
 /**
@@ -177,7 +192,7 @@ export async function fetchRemoteDigest(image : string, fetchFn : FetchFn = fetc
         if (fromGet && /^sha256:[0-9a-f]{64}$/.test(fromGet)) {
             return fromGet;
         }
-        return "sha256:" + createHash("sha256").update(await full.text()).digest("hex");
+        return "sha256:" + createHash("sha256").update(Buffer.from(await full.arrayBuffer())).digest("hex");
     } catch (e) {
         throw wrapNetwork(e);
     }

@@ -7,7 +7,6 @@ import { RegistryLookupError, parseImageRef } from "./registry-digest";
 
 export type ExecFn = (cmd : string, args : string[], cwd? : string) => Promise<string>;
 
-
 /** Looks up the digest the registry currently serves for an image reference. */
 export type RemoteDigestFn = (image : string) => Promise<string>;
 
@@ -114,8 +113,20 @@ export function isPinnedByDigest(image : string) : boolean {
  * A multi-arch image is recorded locally by its index digest, so a plain "is the
  * remote digest one of the local RepoDigests" check is enough.
  */
-export function compareDigests(localRepoDigests : string[], remoteDigest : string) : ContainerStatus {
-    const local = localRepoDigests.map((d) => d.split("@")[1] ?? d);
+export function compareDigests(localRepoDigests : string[], remoteDigest : string, image? : string) : ContainerStatus {
+    let candidates = localRepoDigests;
+    const ref = image ? parseImageRef(image) : null;
+    if (ref && !("pinned" in ref)) {
+        // Only digests recorded for this image's own repo count; if none are (mirror, retag), use all
+        const own = localRepoDigests.filter((d) => {
+            const r = parseImageRef(d.split("@")[0]);
+            return !("pinned" in r) && r.registry === ref.registry && r.repository === ref.repository;
+        });
+        if (own.length > 0) {
+            candidates = own;
+        }
+    }
+    const local = candidates.map((d) => d.split("@")[1] ?? d);
     return local.includes(remoteDigest) ? "current" : "update";
 }
 
@@ -164,7 +175,7 @@ export async function checkContainers(exec : ExecFn, rows : ComposePsRow[], cwd 
 
             item.localDigest = repoDigests[0].split("@")[1];
             item.remoteDigest = remoteDigest;
-            item.status = compareDigests(repoDigests, remoteDigest);
+            item.status = compareDigests(repoDigests, remoteDigest, row.Image);
         } catch (e) {
             item.status = "error";
             item.reason = e instanceof Error ? e.message.split("\n")[0].slice(0, 200) : "unknown error";
