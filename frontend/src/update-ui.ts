@@ -89,3 +89,22 @@ export function checkStatusText(status : { checking? : boolean, lastCheck? : num
     }
     return status.lastCheck ? `Last checked ${timeAgo(status.lastCheck, now)}` : "Never checked";
 }
+
+export interface AutoUpdateRecordLike {
+    kind : "updated" | "failed" | "skipped";
+    at : number;
+    message : string;
+}
+
+/** The small status line on the stack page: what the last auto update of the stack did. Empty when it never ran. */
+export function autoUpdateLine(record : AutoUpdateRecordLike | null | undefined) : string {
+    if (!record) {
+        return "";
+    }
+    if (record.kind === "updated") {
+        const d = new Date(record.at);
+        const pad = (n : number) => String(n).padStart(2, "0");
+        return `Auto updated ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+    return `Auto update ${record.kind === "failed" ? "failed" : "skipped"}: ${record.message}`;
+}

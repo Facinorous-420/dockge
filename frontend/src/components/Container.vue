@@ -64,8 +64,9 @@
 
                 <!-- One compact line: image, ports, update badge. Wraps instead of widening the card. -->
                 <div class="card-meta">
-                    <div class="image" :title="imageName + ':' + imageTag">
-                        <span class="image-name">{{ imageName }}</span><span class="image-sep">:</span><span class="tag">{{ imageTag }}</span>
+                    <div class="image" :class="'image-' + label.kind" :title="label.title" data-testid="image-label">
+                        <font-awesome-icon v-if="label.icon" :icon="label.icon" class="image-icon" />
+                        <span class="image-name">{{ label.text }}</span><span v-if="label.tag" class="image-sep">:</span><span v-if="label.tag" class="tag">{{ label.tag }}</span><span v-if="label.note" class="image-note">({{ label.note }})</span>
                     </div>
                     <template v-if="!isEditMode">
                         <a v-for="port in (ports ?? envsubstService.ports)" :key="port" :href="parsePort(port).url" target="_blank">
@@ -81,12 +82,12 @@
             <!-- Actions: one row below the info, wraps on narrow widths. Order: bash, start/restart/stop, update, auto update. -->
             <div v-if="!isEditMode" class="card-actions">
                 <div class="function">
-                    <router-link v-if="isRunning" class="btn btn-normal" :to="terminalRouteLink" disabled="">
+                    <router-link v-if="actions.bash" class="btn btn-normal" :to="terminalRouteLink" disabled="">
                         <font-awesome-icon icon="terminal" />
                         Bash
                     </router-link>
                     <button
-                        v-if="serviceCount > 1 && !isRunning"
+                        v-if="actions.start"
                         class="btn btn-primary"
                         :disabled="processing"
                         @click="startService"
@@ -95,7 +96,7 @@
                         {{ $t("startStack") }}
                     </button>
                     <button
-                        v-if="serviceCount > 1 && isRunning"
+                        v-if="actions.restart"
                         class="btn btn-normal"
                         :disabled="processing"
                         @click="restartService"
@@ -104,7 +105,7 @@
                         {{ $t("restartStack") }}
                     </button>
                     <button
-                        v-if="serviceCount > 1 && isRunning"
+                        v-if="actions.stop"
                         class="btn btn-normal"
                         :disabled="processing"
                         @click="stopService"
@@ -114,14 +115,14 @@
                     </button>
                     <!-- The hint sits on a wrapper: a disabled button has pointer-events: none, so a title on it would never show -->
                     <span
-                        v-if="badge.kind === 'update'"
+                        v-if="actions.update"
                         class="update-wrap"
-                        :title="gitBuilt ? $t('updateContainerGitHint') : $t('updateContainerHint')"
+                        :title="badge.kind !== 'update' ? $t('updateContainerNone') : gitBuilt ? $t('updateContainerGitHint') : $t('updateContainerHint')"
                         data-testid="update-container-wrap"
                     >
                         <button
                             class="btn btn-normal"
-                            :disabled="processing || gitBuilt"
+                            :disabled="processing || gitBuilt || badge.kind !== 'update'"
                             data-testid="update-container"
                             @click="updateService"
                         >
@@ -130,7 +131,7 @@
                         </button>
                     </span>
                     <button
-                        v-if="autoUpdateEnabled"
+                        v-if="actions.autoUpdate"
                         class="btn btn-normal auto-toggle"
                         :class="{ 'is-on': autoUpdateOn }"
                         :aria-pressed="autoUpdateOn"
@@ -261,6 +262,7 @@ import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { parseDockerPort } from "../../../common/util-common";
 import { containerBadge } from "../update-ui";
 import { statsView } from "../../../common/container-stats";
+import { cardActions, imageLabel } from "../container-card";
 
 export default defineComponent({
     components: {
@@ -405,9 +407,6 @@ export default defineComponent({
             return this.jsonObject.services[this.name];
         },
 
-        serviceCount() {
-            return Object.keys(this.jsonObject.services).length;
-        },
 
         jsonObject() {
             return this.$parent.$parent.jsonConfig;
@@ -424,26 +423,15 @@ export default defineComponent({
             return this.envsubstJSONConfig.services[this.name];
         },
 
-        imageName() {
-            if (this.envsubstService.image) {
-                return this.envsubstService.image.split(":")[0];
-            } else {
-                return "";
-            }
+        /** What is shown where the image name and tag go (image, "Built from ./app", or a dash) */
+        label() {
+            return imageLabel(this.envsubstService, { gitBuilt: this.gitBuilt });
         },
 
-        imageTag() {
-            if (this.envsubstService.image) {
-                let tag = this.envsubstService.image.split(":")[1];
-
-                if (tag) {
-                    return tag;
-                } else {
-                    return "latest";
-                }
-            } else {
-                return "";
-            }
+        /** The same buttons on every card, whatever the number of containers in the stack */
+        actions() {
+            return cardActions({ isRunning: this.isRunning,
+                autoUpdateEnabled: this.autoUpdateEnabled });
         },
         /** Display values of the CPU ring, memory and I/O grid; dashes unless running with a sample */
         view() {
@@ -878,6 +866,22 @@ export default defineComponent({
         .image-sep {
             flex: 0 0 auto;
             margin-right: 0.25rem;
+        }
+
+        .image-icon {
+            flex: 0 0 auto;
+            align-self: center;
+            margin-right: 0.35rem;
+        }
+
+        .image-note {
+            flex: 0 0 auto;
+            margin-left: 0.35rem;
+            font-style: italic;
+        }
+
+        &.image-unknown {
+            opacity: 0.7;
         }
 
         .tag {

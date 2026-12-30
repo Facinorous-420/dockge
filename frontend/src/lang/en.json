@@ -138,6 +138,7 @@
     "intervalDays": "days",
     "intervalSummary": "Currently checking {0}.",
     "intervalLimits": "Minimum 5 minutes, maximum 30 days (registries limit how often they can be asked).",
+    "updateContainerNone": "No update available for this container",
     "updateContainerHint": "Pull the new image and recreate only this container (no other service is touched). A stopped container is recreated but stays stopped.",
     "updateContainerGitHint": "Built from a git repo: update it from the stack page",
     "checkNow": "Check now",

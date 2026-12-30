@@ -8,6 +8,8 @@ import { Stack } from "./stack";
 import { fetchRemoteDigest, fetchIndexChildren, TokenCache } from "./registry-digest";
 import { createLimiter, createSweepLookup, refreshStacks, sweepStacks } from "./update-sweep";
 import { intervalFromSettings, isCheckDue } from "../common/update-interval";
+import { AutoUpdateRecord } from "./auto-update";
+import { SKIPPED } from "./update-check-logic";
 import {
     AutoUpdateFlags, attachGitBehind, buildStackResult, checkContainers, checkGitRepo, emptyFlags, ExecFn, GitUpdate,
     parseComposePs, applyAutoUpdates, StackUpdateResult, setFlagIfEnabled, setAllFlags, KnownStack
@@ -36,6 +38,8 @@ const STACK_CONCURRENCY = 4;
  */
 export class UpdateChecker {
     results = new Map<string, StackUpdateResult>();
+    /** What the last auto update of each stack did (also persisted), shown on the stack page */
+    autoLast = new Map<string, AutoUpdateRecord>();
     lastCheck : number | null = null;
     checking = false;
     progress : { done : number, total : number } | null = null;
@@ -67,6 +71,13 @@ export class UpdateChecker {
             this.lastCheck = saved.lastCheck ?? null;
             for (const r of saved.results ?? []) {
                 this.results.set(r.stack, r);
+            }
+        }
+
+        const last = await Settings.get("autoUpdateLast");
+        if (last && typeof last === "object") {
+            for (const [ name, rec ] of Object.entries(last as Record<string, AutoUpdateRecord>)) {
+                this.autoLast.set(name, rec);
             }
         }
 
@@ -111,6 +122,10 @@ export class UpdateChecker {
             lastCheck: this.lastCheck,
             results: [ ...this.results.values() ],
         }, "updateCheck");
+    }
+
+    protected async persistAutoLast() {
+        await Settings.set("autoUpdateLast", Object.fromEntries(this.autoLast), "autoUpdate");
     }
 
     async getFlags() : Promise<AutoUpdateFlags> {
@@ -207,7 +222,9 @@ export class UpdateChecker {
             await this.persist();
             log.info("update-checker", `Checked ${next.size}/${names.length} stacks in ${((Date.now() - started) / 1000).toFixed(1)}s`);
 
+            // Log which stacks auto update looked at, so "nothing happened" is explainable from the log
             const applied = await this.autoUpdate(stackList);
+            await this.persistAutoLast();
             // Whatever auto update changed is re-checked right away, so its badges clear
             if (applied.length > 0) {
                 await this.recheckStacks(applied);
@@ -232,6 +249,7 @@ export class UpdateChecker {
         return { lookup,
             lookupChildren };
     }
+
     /**
      * Re-check stacks right now (after an update from any path) and replace their stored results,
      * so the badges clear or refresh live. Never throws.
@@ -284,16 +302,22 @@ export class UpdateChecker {
             [ ...this.results.values() ],
             async () => (await Settings.get("autoUpdate")) === true,
             () => this.getFlags(),
-            async (name, services, pullGit) => {
+            async (name, services, pullGit, buildServices) => {
                 const stack = stackList.get(name);
                 if (!stack) {
-                    return;
+                    throw new Error("stack not found");
                 }
-                log.info("auto-update", `Updating stack ${name}: services=[${services.join(", ")}] git=${pullGit}`);
-                await stack.autoUpdate(services, pullGit);
-                log.info("auto-update", `Updated stack ${name} OK`);
+                log.info("auto-update", `Updating stack ${name}: images=[${services.join(", ")}] git-built=[${buildServices.join(", ")}] git=${pullGit}`);
+                const message = await stack.autoUpdate(services, buildServices);
+                if (message !== SKIPPED) {
+                    log.info("auto-update", `Updated stack ${name} OK: ${message}`);
+                }
+                return message;
             },
             (name, e) => log.error("auto-update", `Failed to update stack ${name}: ${e instanceof Error ? e.message : e}`),
+            (name, record) => {
+                this.autoLast.set(name, record);
+            },
         );
     }
 }

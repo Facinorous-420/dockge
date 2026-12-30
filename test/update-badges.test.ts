@@ -60,11 +60,14 @@ test("git behind never turns a local build into a registry pull (auto update pla
         behind: 3 }]);
     let flags = withFlag(emptyFlags(), "container", "arrbitrator", "arr", true);
     assert.deepEqual(planAutoUpdate(true, flags, result), { services: [],
+        buildServices: [],
         pullGit: false });
     assert.deepEqual(planAutoUpdate(false, flags, result), { services: [],
+        buildServices: [],
         pullGit: false });
     flags = withFlag(flags, "git", "arrbitrator", null, true);
     assert.deepEqual(planAutoUpdate(true, flags, result), { services: [],
+        buildServices: [ "arr" ],
         pullGit: true });
 });
 
