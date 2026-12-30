@@ -4,7 +4,8 @@
  */
 
 import { RegistryLookupError, parseImageRef } from "./registry-digest";
-import { containerNeedsUpdate } from "../common/update-status";
+import { containerNeedsUpdate, shortDigest } from "../common/update-status";
+import { mapLimit } from "./update-sweep";
 
 export type ExecFn = (cmd : string, args : string[], cwd? : string) => Promise<string>;
 
@@ -52,8 +53,6 @@ export interface AutoUpdateFlags {
     git : Record<string, boolean>;
 }
 
-export const DEFAULT_INTERVAL_HOURS = 6;
-
 export interface ComposePsRow {
     Service : string;
     Name : string;
@@ -85,77 +84,93 @@ export function parseComposePs(stdout : string) : ComposePsRow[] {
 }
 
 /**
- * Validate the configured interval; fall back to the default for anything unusable.
- */
-export function normalizeIntervalHours(value : unknown) : number {
-    const n = Number(value);
-    if (!Number.isFinite(n) || n < 1) {
-        return DEFAULT_INTERVAL_HOURS;
-    }
-    return Math.min(Math.floor(n), 24 * 30);
-}
-
-/**
- * Is a new check due?
- */
-export function isCheckDue(lastCheck : number | null, now : number, intervalHours : unknown) : boolean {
-    if (!lastCheck) {
-        return true;
-    }
-    return now - lastCheck >= normalizeIntervalHours(intervalHours) * 3600 * 1000;
-}
-
-/**
  * Images that are pinned by digest cannot move, so they are never "outdated".
  */
 export function isPinnedByDigest(image : string) : boolean {
     return image.includes("@sha256:");
 }
 
+export interface DigestVerdict {
+    status : ContainerStatus;
+    /** The local digest that was compared (the one recorded for this image's repo when there is one) */
+    localDigest? : string;
+    reason? : string;
+}
+
+const hashOf = (d : string) => d.split("@")[1] ?? d;
+
 /**
- * Compare one container's local digests with the registry digest.
- * A multi-arch image is recorded locally by its index digest, so a plain "is the
- * remote digest one of the local RepoDigests" check is enough.
+ * Compare one container's local digests with the registry digest. Conservative:
+ *  - the registry digest is among the local digests (any repo name): up to date;
+ *  - digests recorded for this image's own repo exist and none match: a real update;
+ *  - no digest for this repo at all (retagged, mirror, pulled under another name) and no match:
+ *    we cannot be sure, so "unknown", never "update".
+ * `tagDigests` are the RepoDigests of what the tag currently points to locally: when that already
+ * matches the registry the new image was pulled but the container still runs the old one.
  */
-export function compareDigests(localRepoDigests : string[], remoteDigest : string, image? : string) : ContainerStatus {
-    let candidates = localRepoDigests;
+export function evaluateDigests(localRepoDigests : string[], remoteDigest : string, image? : string, tagDigests? : string[]) : DigestVerdict {
+    const all = localRepoDigests.map(hashOf);
+    if (all.includes(remoteDigest)) {
+        return { status: "current",
+            localDigest: remoteDigest };
+    }
+
+    let own = localRepoDigests;
     const ref = image ? parseImageRef(image) : null;
     if (ref && !("pinned" in ref)) {
-        // Only digests recorded for this image's own repo count; if none are (mirror, retag), use all
-        const own = localRepoDigests.filter((d) => {
+        own = localRepoDigests.filter((d) => {
             const r = parseImageRef(d.split("@")[0]);
             return !("pinned" in r) && r.registry === ref.registry && r.repository === ref.repository;
         });
-        if (own.length > 0) {
-            candidates = own;
-        }
     }
-    const local = candidates.map((d) => d.split("@")[1] ?? d);
-    return local.includes(remoteDigest) ? "current" : "update";
+    if (own.length === 0) {
+        return { status: "unknown",
+            localDigest: all[0],
+            reason: "cannot compare: the local image has no digest recorded for this repository (retagged or pulled via a mirror)" };
+    }
+
+    const verdict : DigestVerdict = { status: "update",
+        localDigest: hashOf(own[0]) };
+    if (tagDigests && tagDigests.map(hashOf).includes(remoteDigest)) {
+        verdict.reason = "the newer image is already pulled, the container still runs the old one: recreate it";
+    }
+    return verdict;
+}
+
+/** Status only, see evaluateDigests. */
+export function compareDigests(localRepoDigests : string[], remoteDigest : string, image? : string) : ContainerStatus {
+    return evaluateDigests(localRepoDigests, remoteDigest, image).status;
+}
+
+/** Looks up the per-platform manifest digests below an index (multi-arch) digest. */
+export type RemoteChildrenFn = (image : string) => Promise<string[]>;
+
+export interface CheckOptions {
+    lookupChildren? : RemoteChildrenFn;
+    /** Containers of one stack checked at once */
+    concurrency? : number;
 }
 
 /**
- * Check every container of a stack against its registry tag.
+ * Check every container of a stack against its registry tag, concurrently.
  * Locally built images and digest-pinned images are skipped. A lookup that fails for a
  * transient reason is "unknown" (retried next check); no failure is ever reported as "update".
  */
-export async function checkContainers(exec : ExecFn, rows : ComposePsRow[], cwd : string, lookup : RemoteDigestFn) : Promise<ContainerUpdate[]> {
-    const out : ContainerUpdate[] = [];
+export async function checkContainers(exec : ExecFn, rows : ComposePsRow[], cwd : string, lookup : RemoteDigestFn, opts : CheckOptions = {}) : Promise<ContainerUpdate[]> {
     const remoteCache = new Map<string, Promise<string>>();
 
-    for (const row of rows) {
+    return mapLimit(rows, opts.concurrency ?? 8, async (row) => {
         const item : ContainerUpdate = {
             service: row.Service,
             container: row.Name,
             image: row.Image,
             status: "error",
         };
-        out.push(item);
 
         if (isPinnedByDigest(row.Image) || "pinned" in parseImageRef(row.Image)) {
             item.status = "skipped";
             item.reason = "pinned by digest";
-            continue;
+            return item;
         }
 
         try {
@@ -166,7 +181,7 @@ export async function checkContainers(exec : ExecFn, rows : ComposePsRow[], cwd 
             if (repoDigests.length === 0) {
                 item.status = "local";
                 item.reason = "no local digest, image built locally";
-                continue;
+                return item;
             }
 
             if (!remoteCache.has(row.Image)) {
@@ -176,10 +191,40 @@ export async function checkContainers(exec : ExecFn, rows : ComposePsRow[], cwd 
             if (typeof remoteDigest !== "string" || !remoteDigest.startsWith("sha256:")) {
                 throw new Error("unexpected registry response");
             }
-
-            item.localDigest = repoDigests[0].split("@")[1];
             item.remoteDigest = remoteDigest;
-            item.status = compareDigests(repoDigests, remoteDigest, row.Image);
+
+            let verdict = evaluateDigests(repoDigests, remoteDigest, row.Image);
+            if (verdict.status === "update") {
+                // What does the tag point to locally? (a pull without recreating the container)
+                let tagDigests : string[] | undefined;
+                try {
+                    tagDigests = JSON.parse((await exec("docker", [ "image", "inspect", "--format", "{{json .RepoDigests}}", row.Image ], cwd)).trim() || "null") ?? undefined;
+                } catch (e) {
+                    tagDigests = undefined;
+                }
+                verdict = evaluateDigests(repoDigests, remoteDigest, row.Image, tagDigests);
+
+                // Multi-arch: the local digest may be a platform manifest below the registry's index
+                if (opts.lookupChildren) {
+                    try {
+                        const children = await opts.lookupChildren(row.Image);
+                        if (verdict.localDigest && children.includes(verdict.localDigest)) {
+                            verdict = { status: "current",
+                                localDigest: verdict.localDigest };
+                        }
+                    } catch (e) {
+                        verdict = { status: "unknown",
+                            localDigest: verdict.localDigest,
+                            reason: "could not verify the multi-arch index: " + (e instanceof Error ? e.message.split("\n")[0].slice(0, 120) : "unknown error") };
+                    }
+                }
+            }
+
+            item.localDigest = verdict.localDigest;
+            item.status = verdict.status;
+            if (verdict.reason) {
+                item.reason = verdict.reason;
+            }
         } catch (e) {
             item.status = "error";
             item.reason = e instanceof Error ? e.message.split("\n")[0].slice(0, 200) : "unknown error";
@@ -187,10 +232,9 @@ export async function checkContainers(exec : ExecFn, rows : ComposePsRow[], cwd 
                 item.status = "unknown";
             }
         }
-    }
-    return out;
+        return item;
+    });
 }
-
 /**
  * `git fetch` and count how many commits the upstream is ahead of HEAD.
  */
@@ -228,9 +272,11 @@ export function describeUpdates(result : StackUpdateResult | undefined) : string
         return "";
     }
     const parts : string[] = [];
-    const services = result.containers.filter((c) => c.status === "update").map((c) => c.service);
-    if (services.length > 0) {
-        parts.push("New image: " + [ ...new Set(services) ].join(", "));
+    const updating = result.containers.filter((c) => c.status === "update");
+    if (updating.length > 0) {
+        // Why: the short local and registry digests, so it is visible what the badge is based on
+        const label = (c : ContainerUpdate) => (c.localDigest && c.remoteDigest ? `${c.service} (local ${shortDigest(c.localDigest)}, registry ${shortDigest(c.remoteDigest)})` : c.service);
+        parts.push("New image: " + [ ...new Set(updating.map(label)) ].join(", "));
     }
     const behind = result.git.filter((g) => g.behind > 0);
     if (behind.length > 0) {
@@ -351,10 +397,11 @@ export function buildAutoUpdateCommands(
  * The fields the stack list carries for the badge. Independent of the auto update setting:
  * auto update only decides whether updates are applied, never whether they are shown.
  */
-export function stackUpdateFields(result : StackUpdateResult | undefined) : { updateAvailable : boolean, updateInfo : string } {
+export function stackUpdateFields(result : StackUpdateResult | undefined) : { updateAvailable : boolean, updateInfo : string, updateCheckedAt : number | null } {
     return {
         updateAvailable: result?.updateAvailable === true,
         updateInfo: describeUpdates(result),
+        updateCheckedAt: result?.checkedAt ?? null,
     };
 }
 
@@ -435,4 +482,47 @@ export function attachGitBehind(containers : ContainerUpdate[], git : GitUpdate[
             gitRepo: g.repo,
             gitBehind: g.behind } : c;
     });
+}
+
+/** A compose service name: letters, digits, dot, dash, underscore. Nothing that could become another argument. */
+const SERVICE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/**
+ * The compose commands behind the per-container Update button: pull that service, then recreate
+ * only that service. Always `--no-deps` with the one explicit service, never `--remove-orphans`.
+ * A service that is not running is pulled but not started.
+ */
+export function buildServiceUpdateCommands(compose : (command : string, ...args : string[]) => string[], service : string, running : boolean) : string[][] {
+    if (!SERVICE_NAME_RE.test(service)) {
+        throw new Error("Invalid service name");
+    }
+    const cmds = [ compose("pull", service) ];
+    if (running) {
+        cmds.push(compose("up", "-d", "--no-deps", service));
+    }
+    return cmds;
+}
+
+/**
+ * Update one service. Stops at the first failing command (exit code != 0), and only calls
+ * `afterSuccess` (the re-check that clears the badge) when everything worked.
+ */
+export async function runServiceUpdate(opts : {
+    compose : (command : string, ...args : string[]) => string[],
+    service : string,
+    isRunning : () => Promise<boolean>,
+    run : (args : string[]) => Promise<number>,
+    afterSuccess : () => Promise<void>,
+}) : Promise<void> {
+    if (!SERVICE_NAME_RE.test(opts.service)) {
+        throw new Error("Invalid service name");
+    }
+    const commands = buildServiceUpdateCommands(opts.compose, opts.service, await opts.isRunning());
+    for (const args of commands) {
+        const code = await opts.run(args);
+        if (code !== 0) {
+            throw new Error(`Failed to update service ${opts.service}, please check the terminal output for more information.`);
+        }
+    }
+    await opts.afterSuccess();
 }

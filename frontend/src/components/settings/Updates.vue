@@ -14,17 +14,27 @@
             </div>
 
             <div class="my-4">
-                <label for="updateCheckIntervalHours" class="form-label">{{ $t("updateCheckInterval") }}</label>
-                <input id="updateCheckIntervalHours" v-model.number="settings.updateCheckIntervalHours" type="number" min="1" max="720" class="form-control interval-input" placeholder="6" @change="saveSettings()" />
+                <label for="updateCheckIntervalValue" class="form-label">{{ $t("updateCheckInterval") }}</label>
+                <div class="d-flex gap-2 interval-row">
+                    <input id="updateCheckIntervalValue" v-model.number="intervalValue" type="number" min="1" step="1" class="form-control interval-input" :class="{ 'is-invalid': intervalError }" @change="saveInterval" />
+                    <select id="updateCheckIntervalUnit" v-model="intervalUnit" class="form-select interval-unit" @change="saveInterval">
+                        <option value="minutes">{{ $t("intervalMinutes") }}</option>
+                        <option value="hours">{{ $t("intervalHours") }}</option>
+                        <option value="days">{{ $t("intervalDays") }}</option>
+                    </select>
+                </div>
+                <div v-if="intervalError" class="invalid-feedback d-block" data-testid="interval-error">{{ intervalError }}</div>
+                <div class="form-text" data-testid="interval-summary">{{ $t("intervalSummary", [ intervalSummary ]) }} {{ $t("intervalLimits") }}</div>
             </div>
         </template>
 
         <div class="my-4 d-flex align-items-center gap-3">
             <button class="btn btn-primary" type="button" :disabled="status.checking" @click="checkNow">
+                <span v-if="status.checking" class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
                 {{ $t("checkNow") }}
             </button>
-            <span class="form-text">
-                {{ status.checking ? $t("checking") : lastCheckText }}
+            <span class="form-text" data-testid="check-status">
+                {{ statusText }}
             </span>
         </div>
 
@@ -36,7 +46,8 @@
 
 <script>
 import Confirm from "../Confirm.vue";
-import { bulkButtonsVisible } from "../../update-ui";
+import { bulkButtonsVisible, checkStatusText } from "../../update-ui";
+import { describeInterval, intervalFromSettings, splitInterval, toIntervalSeconds, validateIntervalSeconds } from "../../../../common/update-interval";
 
 export default {
     name: "Updates",
@@ -51,9 +62,15 @@ export default {
                 autoUpdate: false,
                 lastCheck: null,
                 checking: false,
+                progress: null,
                 results: [],
             },
             poll: null,
+            now: Date.now(),
+            intervalValue: 6,
+            intervalUnit: "hours",
+            intervalError: "",
+            intervalInitialised: false,
         };
     },
 
@@ -70,15 +87,35 @@ export default {
         bulkVisible() {
             return bulkButtonsVisible(this.settings);
         },
-        lastCheckText() {
-            return this.status.lastCheck ? this.$t("lastChecked", [ new Date(this.status.lastCheck).toLocaleString() ]) : this.$t("neverChecked");
+        statusText() {
+            return checkStatusText(this.status, this.now);
+        },
+        intervalSummary() {
+            return describeInterval(this.currentSeconds());
+        },
+    },
+
+    watch: {
+        settingsLoaded: {
+            immediate: true,
+            handler(loaded) {
+                if (loaded && !this.intervalInitialised) {
+                    // Seconds win, the old hours setting is the fallback (migrated by the server too)
+                    const { value, unit } = splitInterval(intervalFromSettings(this.settings));
+                    this.intervalValue = value;
+                    this.intervalUnit = unit;
+                    this.intervalInitialised = true;
+                }
+            },
         },
     },
 
     mounted() {
         this.load();
-        // Refresh while a manual check is running
+        this.$root.getSocket().on("updateStatusChanged", this.load);
+        // Progress and "last checked X ago" stay live
         this.poll = setInterval(() => {
+            this.now = Date.now();
             if (this.status.checking) {
                 this.load();
             }
@@ -87,6 +124,7 @@ export default {
 
     unmounted() {
         clearInterval(this.poll);
+        this.$root.getSocket().off("updateStatusChanged", this.load);
     },
 
     methods: {
@@ -96,6 +134,23 @@ export default {
                     this.status = res.data;
                 }
             });
+        },
+
+        currentSeconds() {
+            const n = Number(this.intervalValue);
+            return Number.isFinite(n) && n > 0 ? toIntervalSeconds(n, this.intervalUnit) : intervalFromSettings(this.settings);
+        },
+
+        saveInterval() {
+            try {
+                const seconds = validateIntervalSeconds(toIntervalSeconds(Number(this.intervalValue), this.intervalUnit));
+                this.intervalError = "";
+                this.settings.updateCheckIntervalSeconds = seconds;
+                this.saveSettings();
+            } catch (e) {
+                // Not saved: the stored value stays as it was
+                this.intervalError = e.message;
+            }
         },
 
         setAll(enabled) {
@@ -108,7 +163,7 @@ export default {
             this.status.checking = true;
             this.$root.getSocket().emit("checkUpdatesNow", (res) => {
                 this.$root.toastRes(res);
-                setTimeout(() => this.load(), 1000);
+                setTimeout(() => this.load(), 500);
             });
         },
 
@@ -117,7 +172,15 @@ export default {
 </script>
 
 <style scoped lang="scss">
+.interval-row {
+    max-width: 320px;
+}
+
 .interval-input {
     max-width: 120px;
+}
+
+.interval-unit {
+    max-width: 140px;
 }
 </style>

@@ -19,7 +19,7 @@ import {
 import { InteractiveTerminal, Terminal } from "./terminal";
 import childProcessAsync from "promisify-child-process";
 import { Settings } from "./settings";
-import { buildAutoUpdateCommands, parseRunningServices, stackUpdateFields, StackUpdateResult } from "./update-check-logic";
+import { buildAutoUpdateCommands, parseRunningServices, runServiceUpdate, stackUpdateFields, StackUpdateResult } from "./update-check-logic";
 
 export interface DeleteOptions {
     deleteStackFiles: boolean
@@ -83,6 +83,7 @@ export class Stack {
             composeYAML: this.composeYAML,
             composeENV: this.composeENV,
             gitRepos: await this.getGitBuildRepos(),
+            gitServices: [ ...(await this.getGitBuildServiceRepos()).keys() ],
             primaryHostname,
         };
     }
@@ -828,5 +829,39 @@ export class Stack {
         }
 
         return exitCode;
+    }
+
+    /**
+     * Update ONE service (the per-container Update button, a manual action: it does not depend on the
+     * Auto update switch). `compose pull <service>` then `compose up -d --no-deps <service>`: no other
+     * service is touched and there is no --remove-orphans. A stopped service is only pulled.
+     * Services built from a git repo are refused: those are updated from the stack page.
+     */
+    async updateService(socket: DockgeSocket, serviceName: string) {
+        const services = Object.keys(yaml.parse(this.composeYAML)?.services ?? {});
+        if (!services.includes(serviceName)) {
+            throw new ValidationError(`Unknown service ${serviceName}`);
+        }
+        if ((await this.getGitBuildServiceRepos()).has(serviceName)) {
+            throw new ValidationError("This service is built from a git repo: update it from the stack page");
+        }
+
+        const terminalName = getComposeTerminalName(socket.endpoint, this.name);
+        await runServiceUpdate({
+            compose: (command : string, ...args : string[]) => this.getComposeOptions(command, ...args),
+            service: serviceName,
+            isRunning: async () => {
+                const ps = await childProcessAsync.spawn("docker", this.getComposeOptions("ps", "--format", "json"), {
+                    cwd: this.path,
+                    encoding: "utf-8",
+                });
+                return parseRunningServices(ps.stdout?.toString() ?? "").has(serviceName);
+            },
+            run: (args : string[]) => Terminal.exec(this.server, socket, terminalName, "docker", args, this.path),
+            // Re-check in the background: the badge clears live when the new status arrives
+            afterSuccess: async () => {
+                this.server.updateChecker.recheckStack(this.name).catch((e) => log.error("update-checker", e));
+            },
+        });
     }
 }

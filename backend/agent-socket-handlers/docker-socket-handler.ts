@@ -1,4 +1,5 @@
 import { AgentSocketHandler } from "../agent-socket-handler";
+import { log } from "../log";
 import { DockgeServer } from "../dockge-server";
 import { callbackError, callbackResult, checkLogin, DockgeSocket, ValidationError } from "../util-server";
 import { DeleteOptions, Stack } from "../stack";
@@ -197,6 +198,8 @@ export class DockerSocketHandler extends AgentSocketHandler {
 
                 const stack = await Stack.getStack(server, stackName);
                 await stack.update(socket);
+                // Re-check right away so the update badges clear or refresh live
+                server.updateChecker.recheckStack(stackName).catch((e) => log.error("update-checker", e));
                 callbackResult({
                     ok: true,
                     msg: "Updated",
@@ -219,6 +222,8 @@ export class DockerSocketHandler extends AgentSocketHandler {
 
                 const stack = await Stack.getStack(server, stackName);
                 await stack.updateAll(socket);
+                // Re-check right away so the update badges clear or refresh live
+                server.updateChecker.recheckStack(stackName).catch((e) => log.error("update-checker", e));
                 callbackResult({
                     ok: true,
                     msg: "Updated",
@@ -241,10 +246,33 @@ export class DockerSocketHandler extends AgentSocketHandler {
 
                 const stack = await Stack.getStack(server, stackName);
                 await stack.updateImages(socket);
+                // Re-check right away so the update badges clear or refresh live
+                server.updateChecker.recheckStack(stackName).catch((e) => log.error("update-checker", e));
                 callbackResult({
                     ok: true,
                     msg: "Updated",
                     msgi18n: true,
+                }, callback);
+                server.sendStackList();
+            } catch (e) {
+                callbackError(e, callback);
+            }
+        });
+
+        // updateService: pull and recreate ONE service (per-container Update button, a manual action)
+        agentSocket.on("updateService", async (stackName : unknown, serviceName : unknown, callback) => {
+            try {
+                checkLogin(socket);
+
+                if (typeof (stackName) !== "string" || typeof (serviceName) !== "string") {
+                    throw new ValidationError("Stack name and service name must be strings");
+                }
+
+                const stack = await Stack.getStack(server, stackName);
+                await stack.updateService(socket, serviceName);
+                callbackResult({
+                    ok: true,
+                    msg: "Service " + serviceName + " updated",
                 }, callback);
                 server.sendStackList();
             } catch (e) {

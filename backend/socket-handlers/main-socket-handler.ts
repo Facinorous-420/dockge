@@ -20,7 +20,7 @@ import jwt from "jsonwebtoken";
 import { Settings } from "../settings";
 import fs, { promises as fsAsync } from "fs";
 import path from "path";
-import { normalizeIntervalHours } from "../update-check-logic";
+import { validateIntervalSeconds } from "../../common/update-interval";
 
 export class MainSocketHandler extends SocketHandler {
     create(socket : DockgeSocket, server : DockgeServer) {
@@ -306,12 +306,12 @@ export class MainSocketHandler extends SocketHandler {
                     }
                 }
 
-                // Update checker: validate the global toggle and the interval (hours)
+                // Update checker: validate the global toggle and the interval (seconds, 5 minutes to 30 days)
                 if (data.autoUpdate !== undefined) {
                     data.autoUpdate = data.autoUpdate === true;
                 }
-                if (data.updateCheckIntervalHours !== undefined) {
-                    data.updateCheckIntervalHours = normalizeIntervalHours(data.updateCheckIntervalHours);
+                if (data.updateCheckIntervalSeconds !== undefined) {
+                    data.updateCheckIntervalSeconds = validateIntervalSeconds(data.updateCheckIntervalSeconds);
                 }
 
                 await Settings.setSettings("general", data);
@@ -347,6 +347,8 @@ export class MainSocketHandler extends SocketHandler {
                     data: {
                         lastCheck: server.updateChecker.lastCheck,
                         checking: server.updateChecker.checking,
+                        progress: server.updateChecker.progress,
+                        intervalSeconds: await server.updateChecker.getIntervalSeconds(),
                         results: [ ...server.updateChecker.results.values() ],
                         flags: await server.updateChecker.getFlags(),
                         autoUpdate: (await Settings.get("autoUpdate")) === true,
