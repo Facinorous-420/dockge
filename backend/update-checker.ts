@@ -5,13 +5,15 @@ import { DockgeServer } from "./dockge-server";
 import { log } from "./log";
 import { Settings } from "./settings";
 import { Stack } from "./stack";
-import { fetchRemoteDigest } from "./registry-digest";
+import { fetchRemoteDigest, fetchIndexChildren, TokenCache } from "./registry-digest";
+import { createLimiter, createSweepLookup, refreshStacks, sweepStacks } from "./update-sweep";
+import { intervalFromSettings, isCheckDue } from "../common/update-interval";
 import {
-    AutoUpdateFlags, attachGitBehind, buildStackResult, checkContainers, checkGitRepo, emptyFlags, ExecFn, GitUpdate, isCheckDue,
+    AutoUpdateFlags, attachGitBehind, buildStackResult, checkContainers, checkGitRepo, emptyFlags, ExecFn, GitUpdate,
     parseComposePs, applyAutoUpdates, StackUpdateResult, setFlagIfEnabled, setAllFlags, KnownStack
 } from "./update-check-logic";
 
-const exec : ExecFn = async (cmd, args, cwd) => {
+const rawExec : ExecFn = async (cmd, args, cwd) => {
     const res = await childProcessAsync.spawn(cmd, args, {
         cwd,
         encoding: "utf-8",
@@ -19,21 +21,46 @@ const exec : ExecFn = async (cmd, args, cwd) => {
     return res.stdout?.toString() ?? "";
 };
 
+/** docker / git processes running at once during a sweep */
+const EXEC_CAP = 8;
+/** Stacks checked at once */
+const STACK_CONCURRENCY = 4;
+
 /**
  * Periodically compares running image digests with the registry and checks git
  * build contexts for new commits. Optionally auto-updates flagged containers.
+ *
+ * Where the status lives: `results` (memory) mirrored to the `updateCheckResults` setting. The stack list
+ * badge, the stack page badge and the container badges all read it. It is rewritten by a sweep and by
+ * `recheckStack()`, which every update path (stack Update, per-container Update, auto update) calls.
  */
 export class UpdateChecker {
     results = new Map<string, StackUpdateResult>();
     lastCheck : number | null = null;
     checking = false;
+    progress : { done : number, total : number } | null = null;
+    /** Registry bearer tokens, kept until they expire */
+    protected tokens = new TokenCache();
+    protected execLimiter = createLimiter(EXEC_CAP);
     protected timer? : NodeJS.Timeout;
+    protected lastListPush = 0;
 
     constructor(protected server : DockgeServer) {
     }
 
+    protected exec : ExecFn = (cmd, args, cwd) => this.execLimiter.run("exec", () => rawExec(cmd, args, cwd));
+
     async start() {
         Stack.updateInfoProvider = (name : string) => this.results.get(name);
+
+        // Migrate the old interval (hours) to seconds once, keeping the owner's value
+        const seconds = await Settings.get("updateCheckIntervalSeconds");
+        if (seconds === null || seconds === undefined) {
+            const hours = await Settings.get("updateCheckIntervalHours");
+            if (hours !== null && hours !== undefined) {
+                await Settings.set("updateCheckIntervalSeconds", intervalFromSettings({ updateCheckIntervalHours: hours }), "general");
+            }
+        }
 
         const saved = await Settings.get("updateCheckResults");
         if (saved && typeof saved === "object") {
@@ -57,11 +84,33 @@ export class UpdateChecker {
         }
     }
 
+    async getIntervalSeconds() : Promise<number> {
+        return intervalFromSettings({
+            updateCheckIntervalSeconds: await Settings.get("updateCheckIntervalSeconds"),
+            updateCheckIntervalHours: await Settings.get("updateCheckIntervalHours"),
+        });
+    }
+
     async tick() {
-        const interval = await Settings.get("updateCheckIntervalHours");
-        if (isCheckDue(this.lastCheck, Date.now(), interval)) {
+        if (isCheckDue(this.lastCheck, Date.now(), await this.getIntervalSeconds())) {
             await this.checkNow();
         }
+    }
+
+    /** Tell every logged in page that the update status changed (they re-read it, no page reload needed). */
+    protected broadcast() {
+        for (const socket of this.server.io.sockets.sockets.values()) {
+            if ((socket as { userID? : number }).userID) {
+                socket.emit("updateStatusChanged");
+            }
+        }
+    }
+
+    protected async persist() {
+        await Settings.set("updateCheckResults", {
+            lastCheck: this.lastCheck,
+            results: [ ...this.results.values() ],
+        }, "updateCheck");
     }
 
     async getFlags() : Promise<AutoUpdateFlags> {
@@ -110,58 +159,128 @@ export class UpdateChecker {
         return stacks.reduce((n, s) => n + s.services.length + (s.hasGit ? 1 : 0), 0);
     }
 
-    /** Check every stack now. Concurrent calls are ignored while a check runs. */
+    /**
+     * Check every stack now. Concurrent calls are ignored while a check runs.
+     * Stacks are checked concurrently, identical image references are looked up once, and each
+     * stack's result is stored as soon as it is known (badges update while the sweep runs).
+     */
     async checkNow() {
         if (this.checking) {
             return;
         }
         this.checking = true;
+        this.progress = null;
+        const started = Date.now();
         try {
             log.info("update-checker", "Checking for updates");
             const stackList = await Stack.getStackList(this.server, false);
-            const next = new Map<string, StackUpdateResult>();
+            const names = [ ...stackList.entries() ].filter(([ , s ]) => s.isManagedByDockge).map(([ n ]) => n);
+            const lookup = this.newLookup();
 
-            for (const [ name, stack ] of stackList) {
-                if (!stack.isManagedByDockge) {
-                    continue;
-                }
-                try {
-                    next.set(name, await this.checkStack(stack));
-                } catch (e) {
-                    log.warn("update-checker", `Failed to check ${name}: ${e instanceof Error ? e.message : e}`);
+            const next = await sweepStacks(names, (name) => this.checkStack(stackList.get(name) as Stack, lookup), {
+                concurrency: STACK_CONCURRENCY,
+                onResult: (r) => {
+                    // A re-check that started later (after an update) wins over a sweep result gathered earlier
+                    const old = this.results.get(r.stack);
+                    if (!old || old.checkedAt <= r.checkedAt) {
+                        this.results.set(r.stack, r);
+                    }
+                },
+                onProgress: (done, total) => {
+                    this.progress = { done,
+                        total };
+                    this.broadcast();
+                    if (Date.now() - this.lastListPush > 2000 && done > 0 && done < total) {
+                        this.lastListPush = Date.now();
+                        this.server.sendStackList(true);
+                    }
+                },
+            });
+
+            // Stacks that no longer exist drop out; stacks whose check failed keep their last result
+            for (const name of [ ...this.results.keys() ]) {
+                if (!stackList.has(name)) {
+                    this.results.delete(name);
                 }
             }
-
-            this.results = next;
             this.lastCheck = Date.now();
-            await Settings.set("updateCheckResults", {
-                lastCheck: this.lastCheck,
-                results: [ ...next.values() ],
-            }, "updateCheck");
+            await this.persist();
+            log.info("update-checker", `Checked ${next.size}/${names.length} stacks in ${((Date.now() - started) / 1000).toFixed(1)}s`);
 
-            await this.autoUpdate(stackList);
+            const applied = await this.autoUpdate(stackList);
+            // Whatever auto update changed is re-checked right away, so its badges clear
+            if (applied.length > 0) {
+                await this.recheckStacks(applied);
+            }
             this.server.sendStackList(true);
         } finally {
             // Also on failure, so a broken docker does not get retried every minute
             this.lastCheck = Date.now();
             this.checking = false;
+            this.progress = null;
+            this.broadcast();
         }
     }
 
-    protected async checkStack(stack : Stack) : Promise<StackUpdateResult> {
-        const rows = parseComposePs(await exec("docker", stack.getComposeOptions("ps", "-a", "--format", "json"), stack.path));
-        const containers = await checkContainers(exec, rows, stack.path, (image) => fetchRemoteDigest(image));
+    /** One lookup function for a sweep: deduped, capped (global and per registry), dead registries fail fast. */
+    protected newLookup() {
+        const { lookup, lookupChildren } = createSweepLookup((image) => fetchRemoteDigest(image, undefined, { tokens: this.tokens }), {
+            globalCap: 8,
+            perRegistryCap: 4,
+            rawChildren: (image) => fetchIndexChildren(image, undefined, { tokens: this.tokens }),
+        });
+        return { lookup,
+            lookupChildren };
+    }
+    /**
+     * Re-check stacks right now (after an update from any path) and replace their stored results,
+     * so the badges clear or refresh live. Never throws.
+     */
+    async recheckStacks(names : string[]) {
+        try {
+            const lookup = this.newLookup();
+            await refreshStacks(this.results, names, async (name) => {
+                let stack : Stack;
+                try {
+                    stack = await Stack.getStack(this.server, name);
+                } catch (e) {
+                    return null;
+                }
+                return this.checkStack(stack, lookup);
+            }, {
+                persist: () => this.persist(),
+                notify: () => {
+                    this.server.sendStackList(true);
+                    this.broadcast();
+                },
+            });
+        } catch (e) {
+            log.warn("update-checker", `Re-check failed: ${e instanceof Error ? e.message : e}`);
+        }
+    }
+
+    recheckStack(name : string) {
+        return this.recheckStacks([ name ]);
+    }
+
+    protected async checkStack(stack : Stack, lookups : { lookup : (image : string) => Promise<string>, lookupChildren : (image : string) => Promise<string[]> }) : Promise<StackUpdateResult> {
+        const startedAt = Date.now();
+        const rows = parseComposePs(await this.exec("docker", stack.getComposeOptions("ps", "-a", "--format", "json"), stack.path));
+        const containers = await checkContainers(this.exec, rows, stack.path, lookups.lookup, {
+            lookupChildren: lookups.lookupChildren,
+        });
         const git : GitUpdate[] = [];
         const serviceRepos = Object.fromEntries(await stack.getGitBuildServiceRepos());
         for (const repo of await stack.getGitBuildRepos()) {
-            git.push(await checkGitRepo(exec, repo, path.join(stack.path, repo)));
+            git.push(await checkGitRepo(this.exec, repo, path.join(stack.path, repo)));
         }
-        return buildStackResult(stack.name, Date.now(), attachGitBehind(containers, git, serviceRepos), git);
+        return buildStackResult(stack.name, startedAt, attachGitBehind(containers, git, serviceRepos), git);
     }
 
-    protected async autoUpdate(stackList : Map<string, Stack>) {
+    /** Applies flagged updates; returns the names of the stacks that were updated. */
+    protected async autoUpdate(stackList : Map<string, Stack>) : Promise<string[]> {
         // Global switch and flags are re-read per stack inside applyAutoUpdates
-        await applyAutoUpdates(
+        return applyAutoUpdates(
             [ ...this.results.values() ],
             async () => (await Settings.get("autoUpdate")) === true,
             () => this.getFlags(),

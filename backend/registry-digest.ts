@@ -127,18 +127,58 @@ function wrapNetwork(e : unknown) : RegistryLookupError {
 }
 
 /**
- * Digest of the manifest (or index / manifest list for multi-arch images) the tag points to.
- * That is the value docker records in the local image's RepoDigests.
+ * Bearer tokens per registry + repository, kept until they expire. One cache lives for the whole
+ * update checker, so images of the same repo (different tags) and later sweeps do not ask again.
  */
-export async function fetchRemoteDigest(image : string, fetchFn : FetchFn = fetch as unknown as FetchFn) : Promise<string> {
-    const ref = parseImageRef(image);
-    if ("pinned" in ref) {
-        throw new RegistryLookupError("unexpected", "pinned by digest");
-    }
-    const url = `https://${ref.registry}/v2/${ref.repository}/manifests/${ref.tag}`;
-    const signal = () => AbortSignal.timeout(TIMEOUT_MS);
+export class TokenCache {
+    protected map = new Map<string, { token : string, expires : number }>();
 
-    const get = async (method : string, token? : string) => {
+    constructor(protected now : () => number = () => Date.now()) {
+    }
+
+    get(registry : string, repository : string) : string | undefined {
+        const key = registry + "|" + repository;
+        const hit = this.map.get(key);
+        if (!hit) {
+            return undefined;
+        }
+        if (hit.expires <= this.now()) {
+            this.map.delete(key);
+            return undefined;
+        }
+        return hit.token;
+    }
+
+    set(registry : string, repository : string, token : string, ttlSeconds : number) {
+        this.map.set(registry + "|" + repository, { token,
+            expires: this.now() + Math.max(0, ttlSeconds - 10) * 1000 });
+    }
+
+    delete(registry : string, repository : string) {
+        this.map.delete(registry + "|" + repository);
+    }
+
+    get size() : number {
+        return this.map.size;
+    }
+}
+
+export interface LookupOptions {
+    /** Shared token cache. Without one, tokens are only reused inside a single lookup. */
+    tokens? : TokenCache;
+    timeoutMs? : number;
+}
+
+/**
+ * One authenticated manifest request. Sends a cached token right away (one request instead of three),
+ * and only does the 401 -> token -> retry dance when there is none or it was rejected.
+ */
+async function manifestRequest(ref : { registry : string, repository : string, tag : string }, method : string, fetchFn : FetchFn, opts : LookupOptions) : Promise<FetchResponse> {
+    const tokens = opts.tokens ?? new TokenCache();
+    const url = `https://${ref.registry}/v2/${ref.repository}/manifests/${ref.tag}`;
+    const signal = () => AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS);
+
+    const get = (token? : string) => {
         const headers : Record<string, string> = { Accept: MANIFEST_ACCEPT };
         if (token) {
             headers.Authorization = "Bearer " + token;
@@ -148,51 +188,94 @@ export async function fetchRemoteDigest(image : string, fetchFn : FetchFn = fetc
             signal: signal() });
     };
 
+    const cached = tokens.get(ref.registry, ref.repository);
+    let res = await get(cached);
+    if (res.status !== 401) {
+        return res;
+    }
+
+    // No token, or the cached one was rejected: ask for a new one
+    tokens.delete(ref.registry, ref.repository);
+    const challenge = parseBearerChallenge(res.headers.get("www-authenticate"));
+    if (!challenge) {
+        throw statusError(401, "manifest");
+    }
+    const q = new URLSearchParams();
+    if (challenge.service) {
+        q.set("service", challenge.service);
+    }
+    q.set("scope", challenge.scope ?? `repository:${ref.repository}:pull`);
+    const tokenRes = await fetchFn(`${challenge.realm}?${q.toString()}`, { signal: signal() });
+    if (!tokenRes.ok) {
+        throw statusError(tokenRes.status, "token");
+    }
+    const body = await tokenRes.json() as { token? : string, access_token? : string, expires_in? : number };
+    const token = body.token ?? body.access_token;
+    if (!token) {
+        throw new RegistryLookupError("unexpected", "registry returned no token");
+    }
+    tokens.set(ref.registry, ref.repository, token, typeof body.expires_in === "number" ? body.expires_in : 60);
+    return get(token);
+}
+
+const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+
+/**
+ * Digest of the manifest (or index / manifest list for multi-arch images) the tag points to.
+ * That is the value docker records in the local image's RepoDigests.
+ */
+export async function fetchRemoteDigest(image : string, fetchFn : FetchFn = fetch as unknown as FetchFn, opts : LookupOptions = {}) : Promise<string> {
+    const ref = parseImageRef(image);
+    if ("pinned" in ref) {
+        throw new RegistryLookupError("unexpected", "pinned by digest");
+    }
+    const tokens = opts.tokens ?? new TokenCache();
+    const o = { ...opts,
+        tokens };
+
     try {
-        let token : string | undefined;
-        let res = await get("HEAD");
-
-        if (res.status === 401) {
-            const challenge = parseBearerChallenge(res.headers.get("www-authenticate"));
-            if (!challenge) {
-                throw statusError(401, "manifest");
-            }
-            const q = new URLSearchParams();
-            if (challenge.service) {
-                q.set("service", challenge.service);
-            }
-            q.set("scope", challenge.scope ?? `repository:${ref.repository}:pull`);
-            const tokenRes = await fetchFn(`${challenge.realm}?${q.toString()}`, { signal: signal() });
-            if (!tokenRes.ok) {
-                throw statusError(tokenRes.status, "token");
-            }
-            const body = await tokenRes.json() as { token? : string, access_token? : string };
-            token = body.token ?? body.access_token;
-            if (!token) {
-                throw new RegistryLookupError("unexpected", "registry returned no token");
-            }
-            res = await get("HEAD", token);
-        }
-
+        const res = await manifestRequest(ref, "HEAD", fetchFn, o);
         if (!res.ok) {
             throw statusError(res.status, "manifest");
         }
 
         const header = res.headers.get("docker-content-digest");
-        if (header && /^sha256:[0-9a-f]{64}$/.test(header)) {
+        if (header && DIGEST_RE.test(header)) {
             return header;
         }
 
         // Registry did not send the digest on HEAD: hash the manifest body ourselves
-        const full = await get("GET", token);
+        const full = await manifestRequest(ref, "GET", fetchFn, o);
         if (!full.ok) {
             throw statusError(full.status, "manifest");
         }
         const fromGet = full.headers.get("docker-content-digest");
-        if (fromGet && /^sha256:[0-9a-f]{64}$/.test(fromGet)) {
+        if (fromGet && DIGEST_RE.test(fromGet)) {
             return fromGet;
         }
         return "sha256:" + createHash("sha256").update(Buffer.from(await full.arrayBuffer())).digest("hex");
+    } catch (e) {
+        throw wrapNetwork(e);
+    }
+}
+
+/**
+ * Digests of the per-platform manifests an index / manifest list points to ([] for a plain manifest).
+ * Used only to double check a mismatch: a local image recorded under a platform digest is not outdated.
+ */
+export async function fetchIndexChildren(image : string, fetchFn : FetchFn = fetch as unknown as FetchFn, opts : LookupOptions = {}) : Promise<string[]> {
+    const ref = parseImageRef(image);
+    if ("pinned" in ref) {
+        return [];
+    }
+    try {
+        const res = await manifestRequest(ref, "GET", fetchFn, { ...opts,
+            tokens: opts.tokens ?? new TokenCache() });
+        if (!res.ok) {
+            throw statusError(res.status, "manifest");
+        }
+        const body = await res.json() as { manifests? : { digest? : unknown }[] };
+        return (body.manifests ?? []).map((m) => m.digest).filter((d) : d is string => typeof d === "string" && DIGEST_RE.test(d));
     } catch (e) {
         throw wrapNetwork(e);
     }

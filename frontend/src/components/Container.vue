@@ -18,54 +18,69 @@
                     </a>
                 </div>
             </div>
-            <div class="card-actions">
+            <!-- Actions: one row below the info, wraps on narrow widths. Order: bash, start/restart/stop, update, auto update. -->
+            <div v-if="!isEditMode" class="card-actions">
                 <div class="function">
-                    <div v-if="!isEditMode && autoUpdateEnabled" class="btn-group" role="group">
+                    <router-link v-if="isRunning" class="btn btn-normal" :to="terminalRouteLink" disabled="">
+                        <font-awesome-icon icon="terminal" />
+                        Bash
+                    </router-link>
+                    <button
+                        v-if="serviceCount > 1 && !isRunning"
+                        class="btn btn-primary"
+                        :disabled="processing"
+                        @click="startService"
+                    >
+                        <font-awesome-icon icon="play" class="me-1" />
+                        {{ $t("startStack") }}
+                    </button>
+                    <button
+                        v-if="serviceCount > 1 && isRunning"
+                        class="btn btn-normal"
+                        :disabled="processing"
+                        @click="restartService"
+                    >
+                        <font-awesome-icon icon="rotate" class="me-1" />
+                        {{ $t("restartStack") }}
+                    </button>
+                    <button
+                        v-if="serviceCount > 1 && isRunning"
+                        class="btn btn-normal"
+                        :disabled="processing"
+                        @click="stopService"
+                    >
+                        <font-awesome-icon icon="stop" class="me-1" />
+                        {{ $t("stopStack") }}
+                    </button>
+                    <!-- The hint sits on a wrapper: a disabled button has pointer-events: none, so a title on it would never show -->
+                    <span
+                        v-if="badge.kind === 'update'"
+                        class="update-wrap"
+                        :title="gitBuilt ? $t('updateContainerGitHint') : $t('updateContainerHint')"
+                        data-testid="update-container-wrap"
+                    >
                         <button
-                            class="btn btn-normal auto-toggle"
-                            :class="{ 'is-on': autoUpdateOn }"
-                            :aria-pressed="autoUpdateOn"
-                            :title="$t('autoUpdateContainerHint')"
-                            data-testid="auto-update-toggle"
-                            @click="$emit('set-auto-update', name, !autoUpdateOn)"
-                        >
-                            <span class="auto-dot" aria-hidden="true"></span>
-                            {{ $t("autoUpdateShort") }}: {{ autoUpdateOn ? $t("On") : $t("Off") }}
-                        </button>
-                    </div>
-                    <div class="btn-group" role="group">
-                        <router-link v-if="!isEditMode && isRunning" class="btn btn-normal" :to="terminalRouteLink" disabled="">
-                            <font-awesome-icon icon="terminal" />
-                            Bash
-                        </router-link>
-                        <button
-                            v-if="serviceCount > 1 && !isEditMode && !isRunning"
-                            class="btn btn-primary"
-                            :disabled="processing"
-                            @click="startService"
-                        >
-                            <font-awesome-icon icon="play" class="me-1" />
-                            {{ $t("startStack") }}
-                        </button>
-                        <button
-                            v-if="serviceCount > 1 && !isEditMode && isRunning"
                             class="btn btn-normal"
-                            :disabled="processing"
-                            @click="restartService"
+                            :disabled="processing || gitBuilt"
+                            data-testid="update-container"
+                            @click="updateService"
                         >
-                            <font-awesome-icon icon="rotate" class="me-1" />
-                            {{ $t("restartStack") }}
+                            <font-awesome-icon icon="arrow-up" class="me-1" />
+                            {{ $t("updateShort") }}
                         </button>
-                        <button
-                            v-if="serviceCount > 1 && !isEditMode && isRunning"
-                            class="btn btn-normal"
-                            :disabled="processing"
-                            @click="stopService"
-                        >
-                            <font-awesome-icon icon="stop" class="me-1" />
-                            {{ $t("stopStack") }}
-                        </button>
-                    </div>
+                    </span>
+                    <button
+                        v-if="autoUpdateEnabled"
+                        class="btn btn-normal auto-toggle"
+                        :class="{ 'is-on': autoUpdateOn }"
+                        :aria-pressed="autoUpdateOn"
+                        :title="$t('autoUpdateContainerHint')"
+                        data-testid="auto-update-toggle"
+                        @click="$emit('set-auto-update', name, !autoUpdateOn)"
+                    >
+                        <span class="auto-dot" aria-hidden="true"></span>
+                        {{ $t("autoUpdateShort") }}: {{ autoUpdateOn ? $t("On") : $t("Off") }}
+                    </button>
                 </div>
             </div>
         </div>
@@ -255,12 +270,23 @@ export default defineComponent({
             type: Object,
             default: null,
         },
+        /** When the stack was last checked (ms), for the why tooltip */
+        updateCheckedAt: {
+            type: Number,
+            default: null,
+        },
+        /** Built from a git repo: updating only this service is not offered */
+        gitBuilt: {
+            type: Boolean,
+            default: false,
+        },
     },
     emits: [
         "start-service",
         "stop-service",
         "restart-service",
-        "set-auto-update"
+        "set-auto-update",
+        "update-service"
     ],
     data() {
         return {
@@ -279,7 +305,7 @@ export default defineComponent({
         },
 
         badge() {
-            return containerBadge(this.updateStatus);
+            return containerBadge(this.updateStatus, this.updateCheckedAt);
         },
 
         updateStatusText() {
@@ -439,6 +465,9 @@ export default defineComponent({
         stopService() {
             this.$emit("stop-service", this.name);
         },
+        updateService() {
+            this.$emit("update-service", this.name);
+        },
         restartService() {
             this.$emit("restart-service", this.name);
         }
@@ -452,15 +481,17 @@ export default defineComponent({
 
 .container {
     .card-main {
+        // LAYOUT: the card is a column, info on top and the action row below it. To change the look
+        // (part 2 redesign) edit only this block and the .card-info / .card-actions blocks below.
         display: flex;
-        flex-wrap: wrap;
-        align-items: flex-start;
-        gap: 0.75rem 1rem;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.75rem;
     }
 
-    // Info block shrinks (min-width: 0) so long text never pushes into the buttons.
+    // Info block on top; min-width: 0 so long text is clipped instead of widening the card.
     .card-info {
-        flex: 1 1 14rem;
+        flex: 0 1 auto;
         min-width: 0;
     }
 
@@ -478,10 +509,9 @@ export default defineComponent({
         vertical-align: bottom;
     }
 
-    // Buttons sit on the right when there is room and wrap onto their own row when there is not.
+    // One row of buttons below the info; wraps onto more rows on narrow widths.
     .card-actions {
-        flex: 0 1 auto;
-        margin-left: auto;
+        flex: 0 0 auto;
         min-width: 0;
         max-width: 100%;
     }
@@ -490,12 +520,16 @@ export default defineComponent({
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        justify-content: flex-end;
+        justify-content: flex-start;
         gap: 0.5rem;
         min-height: 36px;
 
         .btn-group {
             max-width: 100%;
+        }
+
+        .update-wrap {
+            display: inline-flex;
         }
 
         .btn {

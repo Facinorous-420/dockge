@@ -1,6 +1,7 @@
 <template>
     <router-link :to="url" :class="{ 'dim' : !stack.isManagedByDockge }" class="item">
-        <span class="update-slot"><span v-if="listBadge.show" class="update-pill tone-warning" :title="listBadge.tooltip || $t('updateAvailable')" data-testid="update-badge">{{ $t("updateShort") }}</span></span>
+        <!-- Update icon: a small up-arrow-in-circle in the update (warning) colour, same tooltip as before. -->
+        <span class="update-slot"><svg v-if="listBadge.show" class="update-icon" viewBox="0 0 24 24" width="18" height="18" role="img" :aria-label="$t('updateAvailable')" data-testid="update-badge"><title>{{ listBadge.tooltip || $t("updateAvailable") }}</title><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2" /><path d="M12 17V8M8 11.5l4-4 4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg></span>
         <Uptime :stack="stack" :fixed-width="true" class="me-2" />
         <div class="title">
             <span>{{ stackName }}</span>
@@ -160,31 +161,18 @@ export default {
     }
 }
 
-// Fixed slot so the status badges and names line up whether or not a row has an update
+// Narrow fixed slot (icon width + gap) so the status badges and names still line up whether or not a row has an update
 .update-slot {
     flex: 0 0 auto;
-    width: 52px;
-    margin-right: 4px;
+    display: inline-flex;
+    align-items: center;
+    width: 18px;
+    margin-right: 6px;
 }
 
-// Same pill as the status badge (Uptime.vue), warning tone
-.update-pill {
-    display: inline-block;
+.update-icon {
     flex: 0 0 auto;
-    border: 1px solid transparent;
-    border-radius: var(--radius-xs);
-    padding: 2px 6px;
-    font-size: 11px;
-    font-weight: 500;
-    line-height: 16px;
-    text-align: center;
-    vertical-align: middle;
-}
-
-.tone-warning {
     color: var(--warning);
-    background-color: color-mix(in srgb, var(--warning) 10%, transparent);
-    border-color: color-mix(in srgb, var(--warning) 30%, transparent);
 }
 
 .collapsed {

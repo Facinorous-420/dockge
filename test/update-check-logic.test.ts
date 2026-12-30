@@ -3,7 +3,7 @@ import { RegistryLookupError } from "../backend/registry-digest";
 import assert from "node:assert/strict";
 import {
     buildStackResult, checkContainers, checkGitRepo, compareDigests, describeUpdates, emptyFlags,
-    isCheckDue, normalizeIntervalHours, parseComposePs, planAutoUpdate, setFlagIfEnabled, withFlag, ExecFn,
+    parseComposePs, planAutoUpdate, setFlagIfEnabled, withFlag, ExecFn,
     buildAutoUpdateCommands, parseRunningServices, RemoteDigestFn, stackUpdateFields,
 } from "../backend/update-check-logic";
 
@@ -50,17 +50,6 @@ test("describeUpdates names containers and git", () => {
     assert.equal(describeUpdates(r), "New image: web; Git behind: app (2)");
     assert.equal(describeUpdates(buildStackResult("s", 1, [], [])), "");
     assert.equal(describeUpdates(undefined), "");
-});
-
-test("interval defaults to 6h and rejects bad values; isCheckDue honours it", () => {
-    assert.equal(normalizeIntervalHours(undefined), 6);
-    assert.equal(normalizeIntervalHours(0), 6);
-    assert.equal(normalizeIntervalHours("abc"), 6);
-    assert.equal(normalizeIntervalHours(12), 12);
-    const h = 3600 * 1000;
-    assert.equal(isCheckDue(null, 1000, 6), true);
-    assert.equal(isCheckDue(0 + 1, 1 + 5 * h, undefined), false);
-    assert.equal(isCheckDue(1, 1 + 6 * h, undefined), true);
 });
 
 test("planAutoUpdate: nothing unless global is on, and only flagged containers", () => {
@@ -219,12 +208,13 @@ test("badge data does not depend on auto update: update is detected and describe
 });
 
 test("compareDigests: only digests of the image's own repo count when the image is known", () => {
-    // Same digest recorded for a different repo must not make nginx look current
-    assert.equal(compareDigests([ "other/thing@" + A, "nginx@" + B ], A, "nginx"), "update");
+    // The registry digest among the local digests means current, whatever repo recorded it; a different digest of nginx itself is an update
+    assert.equal(compareDigests([ "other/thing@" + A, "nginx@" + B ], A, "nginx"), "current");
+    assert.equal(compareDigests([ "other/thing@" + B, "nginx@" + B ], A, "nginx"), "update");
     assert.equal(compareDigests([ "other/thing@" + A, "nginx@" + A ], A, "nginx:1.27"), "current");
     assert.equal(compareDigests([ "docker.io/library/nginx@" + A ], A, "nginx"), "current");
     assert.equal(compareDigests([ "ghcr.io/foo/bar@" + A ], A, "ghcr.io/foo/bar:v2"), "current");
-    // Nothing matches the repo name (mirror / retag): fall back to any-digest match
+    // Nothing matches the repo name (mirror / retag): the digest still matches, so it is up to date
     assert.equal(compareDigests([ "mirror/x@" + A ], A, "nginx"), "current");
 });
 
@@ -278,11 +268,11 @@ const KNOWN : KnownStack[] = [
 ];
 
 function updResult(stack : string, service : string, behind = 0) {
-    return buildStackResult(stack, 1, [ { service,
+    return buildStackResult(stack, 1, [{ service,
         container: stack + "-" + service,
         image: "i",
-        status: "update" } ], behind ? [ { repo: ".",
-        behind } ] : []);
+        status: "update" }], behind ? [{ repo: ".",
+        behind }] : []);
 }
 
 test("setAllFlags enable sets every known container and git flag", () => {
@@ -352,7 +342,7 @@ test("apply path respects a flag cleared after planning, and only touches flagge
     await applyAutoUpdates([ r ], async () => true, async () => flags, async (_s, services) => {
         calls.push(services);
     });
-    assert.deepEqual(calls, [ [ "app" ] ]);
+    assert.deepEqual(calls, [[ "app" ]]);
     flags = emptyFlags();
     await applyAutoUpdates([ r ], async () => true, async () => flags, async (_s, services) => {
         calls.push(services);

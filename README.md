@@ -39,7 +39,7 @@ The update checker tells you when a stack has something newer to run. Auto updat
 
 #### Update checker
 
-- **How often:** every 6 hours by default. Change it in **Settings > Updates** ("Check for updates every (hours)", 1 to 720; anything invalid falls back to 6). The setting is re-read every minute, so no restart is needed. Results are stored and survive a restart.
+- **How often:** every 6 hours by default. Change it in **Settings > Updates** ("Check for updates every": a number plus minutes, hours or days; minimum 5 minutes, maximum 30 days). It is stored in seconds (an older hours value is converted automatically) and re-read every minute, so no restart is needed. Check now shows progress ("Checking... 3/12") and "Last checked 5 min ago". Results are stored and survive a restart. After any update (stack Update, the per-container Update button, auto update) the stack is re-checked at once, so badges clear without a reload. Hovering a badge shows why: the short local and registry digests and when it was checked.
 - **Check now:** the button in **Settings > Updates** runs a check straight away and shows when the last one finished.
 - **Images:** for each container, Dockge compares the digest of the image it is running with the digest the registry currently serves for the same tag. It asks the registry directly over HTTPS (anonymous pull token, then a manifest request), so `docker buildx` is not needed. This works with registries that follow the Docker Registry v2 API and allow anonymous pulls, such as Docker Hub, `ghcr.io`, `lscr.io` and `quay.io`. A request times out after 15 seconds.
 - **What is not reported as an update:**

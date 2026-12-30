@@ -18,10 +18,10 @@ const cur = (service : string) : ContainerUpdate => ({ service,
     status: "current" });
 
 test("single-container git stack: the one container shows the update badge when its repo is behind", () => {
-    const containers = attachGitBehind([ local("arr") ], [ { repo: "app",
-        behind: 3 } ], { arr: "app" });
-    const result = buildStackResult("arrbitrator", 1, containers, [ { repo: "app",
-        behind: 3 } ]);
+    const containers = attachGitBehind([ local("arr") ], [{ repo: "app",
+        behind: 3 }], { arr: "app" });
+    const result = buildStackResult("arrbitrator", 1, containers, [{ repo: "app",
+        behind: 3 }]);
     assert.equal(result.updateAvailable, true);
     const c = findContainerStatus([ result ], "arrbitrator", "arr");
     assert.ok(c, "the container is found by service name");
@@ -38,26 +38,26 @@ test("single-container registry stack: the container badge shows", () => {
 });
 
 test("multi-container: only the container that needs the update is flagged", () => {
-    const containers = attachGitBehind([ local("app"), cur("db"), local("worker") ], [ { repo: "app",
-        behind: 1 } ], { app: "app" });
+    const containers = attachGitBehind([ local("app"), cur("db"), local("worker") ], [{ repo: "app",
+        behind: 1 }], { app: "app" });
     assert.equal(containerNeedsUpdate(containers[0]), true);
     assert.equal(containerNeedsUpdate(containers[1]), false);
     assert.equal(containerNeedsUpdate(containers[2]), false);
 });
 
 test("a repo that is not behind flags nothing; no service mapping flags nothing", () => {
-    assert.equal(containerNeedsUpdate(attachGitBehind([ local("a") ], [ { repo: ".",
-        behind: 0 } ], { a: "." })[0]), false);
-    assert.equal(containerNeedsUpdate(attachGitBehind([ local("a") ], [ { repo: ".",
-        behind: 2 } ], {})[0]), false);
+    assert.equal(containerNeedsUpdate(attachGitBehind([ local("a") ], [{ repo: ".",
+        behind: 0 }], { a: "." })[0]), false);
+    assert.equal(containerNeedsUpdate(attachGitBehind([ local("a") ], [{ repo: ".",
+        behind: 2 }], {})[0]), false);
 });
 
 test("git behind never turns a local build into a registry pull (auto update plan unchanged)", () => {
-    const containers = attachGitBehind([ local("arr") ], [ { repo: "app",
-        behind: 3 } ], { arr: "app" });
+    const containers = attachGitBehind([ local("arr") ], [{ repo: "app",
+        behind: 3 }], { arr: "app" });
     assert.equal(containers[0].status, "local");
-    const result = buildStackResult("arrbitrator", 1, containers, [ { repo: "app",
-        behind: 3 } ]);
+    const result = buildStackResult("arrbitrator", 1, containers, [{ repo: "app",
+        behind: 3 }]);
     let flags = withFlag(emptyFlags(), "container", "arrbitrator", "arr", true);
     assert.deepEqual(planAutoUpdate(true, flags, result), { services: [],
         pullGit: false });

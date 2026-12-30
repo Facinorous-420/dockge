@@ -4,7 +4,7 @@
             <h1 v-if="isAdd" class="mb-3">{{ $t("compose") }}</h1>
             <h1 v-else class="mb-3">
                 <Uptime :stack="globalStack" :pill="true" /> {{ stack.name }}
-                <span v-if="globalStack?.updateAvailable" class="badge bg-warning text-dark ms-2 fs-6 align-middle" :title="globalStack.updateInfo">{{ $t("updateAvailable") }}</span>
+                <span v-if="globalStack?.updateAvailable" class="badge bg-warning text-dark ms-2 fs-6 align-middle" :title="stackBadgeTooltip">{{ $t("updateAvailable") }}</span>
                 <span v-if="$root.agentCount > 1 && endpoint !== ''" class="agent-name">
                     ({{ endpointDisplay }})
                 </span>
@@ -171,6 +171,9 @@
                             :auto-update-enabled="updateStatus.autoUpdate"
                             :auto-update-on="updateStatus.flags.containers[stack.name + '/' + name] === true"
                             :update-status="updateStatusFor(name)"
+                            :update-checked-at="updateCheckedAt"
+                            :git-built="gitServices.includes(name)"
+                            @update-service="updateService"
                             @set-auto-update="setAutoUpdate"
                             @start-service="startService"
                             @stop-service="stopService"
@@ -313,7 +316,7 @@ import { BModal } from "bootstrap-vue-next";
 import NetworkInput from "../components/NetworkInput.vue";
 import dotenv from "dotenv";
 import { ref } from "vue";
-import { findContainerStatus } from "../update-ui";
+import { findContainerStatus, findCheckedAt, stackListBadge } from "../update-ui";
 
 const template = `
 services:
@@ -400,6 +403,19 @@ export default {
         };
     },
     computed: {
+        stackBadgeTooltip() {
+            return stackListBadge(this.globalStack).tooltip;
+        },
+
+        updateCheckedAt() {
+            return findCheckedAt(this.updateStatus.results, this.stack.name);
+        },
+
+        /** Services built from a git repo: their update runs from the stack page */
+        gitServices() {
+            return this.stack.gitServices ?? [];
+        },
+
         endpointDisplay() {
             return this.$root.endpointDisplayFunction(this.endpoint);
         },
@@ -815,6 +831,17 @@ export default {
             this.$root.emitAgent(this.endpoint, "restartStack", this.stack.name, (res) => {
                 this.processing = false;
                 this.$root.toastRes(res);
+            });
+        },
+
+        updateService(serviceName) {
+            this.processing = true;
+
+            this.$root.emitAgent(this.endpoint, "updateService", this.stack.name, serviceName, (res) => {
+                this.processing = false;
+                this.$root.toastRes(res);
+                // The backend re-checks the stack; the new status arrives live (updateStatusChanged)
+                this.requestUpdateStatus();
             });
         },
 
