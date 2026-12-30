@@ -293,17 +293,34 @@ export function describeUpdates(result : StackUpdateResult | undefined) : string
  * Decide what to auto-update for a stack. Nothing happens unless the global
  * switch is on, and only individually flagged containers / stacks are touched.
  */
-export function planAutoUpdate(globalOn : boolean, flags : AutoUpdateFlags, result : StackUpdateResult) : { services : string[], pullGit : boolean } {
+export interface AutoUpdatePlan {
+    /** Registry images to pull and recreate (status "update") */
+    services : string[];
+    /** Locally built services whose git repo is behind: git pull, build, recreate. Needs the stack's git flag AND the service's own flag. */
+    buildServices : string[];
+    /** true when there is something to pull from git (buildServices is not empty) */
+    pullGit : boolean;
+}
+
+export function planAutoUpdate(globalOn : boolean, flags : AutoUpdateFlags, result : StackUpdateResult) : AutoUpdatePlan {
     if (globalOn !== true) {
         return { services: [],
+            buildServices: [],
             pullGit: false };
     }
+    const flagged = (service : string) => flags.containers[`${result.stack}/${service}`] === true;
     const services = [ ...new Set(result.containers
-        .filter((c) => c.status === "update" && flags.containers[`${result.stack}/${c.service}`] === true)
+        .filter((c) => c.status === "update" && flagged(c.service))
         .map((c) => c.service)) ];
-    const pullGit = flags.git[result.stack] === true && result.git.some((g) => g.behind > 0);
+    // A git-built service has status "local" (no registry digest) plus gitBehind, so the status check above never selects it
+    const buildServices = flags.git[result.stack] === true
+        ? [ ...new Set(result.containers
+            .filter((c) => typeof c.gitBehind === "number" && c.gitBehind > 0 && flagged(c.service))
+            .map((c) => c.service)) ]
+        : [];
     return { services,
-        pullGit };
+        buildServices,
+        pullGit: buildServices.length > 0 };
 }
 
 export function emptyFlags() : AutoUpdateFlags {
@@ -375,6 +392,11 @@ export function buildAutoUpdateCommands(
     compose : (command : string, ...args : string[]) => string[],
     opts : { services : string[], buildServices : string[], running : Set<string> },
 ) : string[][] {
+    for (const s of [ ...opts.services, ...opts.buildServices ]) {
+        if (!SERVICE_NAME_RE.test(s)) {
+            throw new Error("Invalid service name");
+        }
+    }
     const buildServices = [ ...new Set(opts.buildServices) ];
     const pullServices = [ ...new Set(opts.services) ].filter((s) => !buildServices.includes(s));
     const cmds : string[][] = [];
@@ -439,6 +461,56 @@ export function setAllFlags(globalOn : boolean, flags : AutoUpdateFlags, stacks 
 }
 
 /**
+ * Why an update that is shown as a badge is not applied: names the flag that is missing. Null when the stack has
+ * no auto update flag at all (nothing was asked for) or when the plan is not empty.
+ */
+export function explainNoPlan(flags : AutoUpdateFlags, result : StackUpdateResult) : string | null {
+    const plan = planAutoUpdate(true, flags, result);
+    if (plan.services.length > 0 || plan.buildServices.length > 0) {
+        return null;
+    }
+    const prefix = result.stack + "/";
+    if (flags.git[result.stack] !== true && !Object.keys(flags.containers).some((k) => k.startsWith(prefix))) {
+        return null;
+    }
+    const reasons : string[] = [];
+    for (const c of result.containers) {
+        const own = flags.containers[prefix + c.service] === true;
+        if (typeof c.gitBehind === "number" && c.gitBehind > 0) {
+            if (flags.git[result.stack] !== true) {
+                reasons.push(`"${c.service}" is built from git and behind, but the stack's git Auto update flag is off`);
+            } else if (!own) {
+                reasons.push(`"${c.service}" is built from git and behind, but its own Auto update flag is off`);
+            }
+        } else if (c.status === "update" && !own) {
+            reasons.push(`"${c.service}" has a new image, but its own Auto update flag is off`);
+        }
+    }
+    return reasons.length > 0 ? reasons.join("; ") : null;
+}
+
+/** Bounds for the stored "last auto update" records (they live in the settings table). */
+export const AUTO_LAST_MAX_ENTRIES = 200;
+export const AUTO_LAST_MAX_MESSAGE = 400;
+
+export function clampAutoMessage(message : string) : string {
+    const m = message.replace(/\s+/g, " ").trim();
+    return m.length > AUTO_LAST_MAX_MESSAGE ? m.slice(0, AUTO_LAST_MAX_MESSAGE - 3) + "..." : m;
+}
+
+/** Drop records of stacks that no longer exist, keep the newest AUTO_LAST_MAX_ENTRIES, clamp every message. */
+export function boundAutoLast<T extends { at : number, message : string }>(last : Map<string, T>, existing : Set<string>) : Map<string, T> {
+    const kept = [ ...last.entries() ].filter(([ name ]) => existing.has(name))
+        .sort((a, b) => b[1].at - a[1].at)
+        .slice(0, AUTO_LAST_MAX_ENTRIES);
+    return new Map(kept.map(([ name, rec ]) => [ name, { ...rec,
+        message: clampAutoMessage(rec.message) }]));
+}
+
+/** `apply` returns this when it did nothing because another action holds the stack */
+export const SKIPPED = "__skipped__";
+
+/**
  * Apply planned updates. The global switch and the flags are re-read for every stack right
  * before applying, so turning Auto update off (or a flag off) between plan and apply wins.
  */
@@ -446,10 +518,13 @@ export async function applyAutoUpdates(
     results : StackUpdateResult[],
     readGlobalOn : () => Promise<boolean>,
     readFlags : () => Promise<AutoUpdateFlags>,
-    apply : (stack : string, services : string[], pullGit : boolean) => Promise<void>,
+    apply : (stack : string, services : string[], pullGit : boolean, buildServices : string[]) => Promise<string | void>,
     onError? : (stack : string, e : unknown) => void,
+    rawOnResult? : (stack : string, record : { kind : "updated" | "failed" | "skipped", at : number, message : string }) => void,
 ) : Promise<string[]> {
     const applied : string[] = [];
+    const onResult = rawOnResult && ((stack : string, record : { kind : "updated" | "failed" | "skipped", at : number, message : string }) => rawOnResult(stack, { ...record,
+        message: clampAutoMessage(record.message) }));
     for (const result of results) {
         const globalOn = await readGlobalOn();
         if (globalOn !== true) {
@@ -457,13 +532,31 @@ export async function applyAutoUpdates(
         }
         const plan = planAutoUpdate(globalOn, await readFlags(), result);
         if (plan.services.length === 0 && !plan.pullGit) {
+            const reason = explainNoPlan(await readFlags(), result);
+            if (reason) {
+                onResult?.(result.stack, { kind: "skipped",
+                    at: Date.now(),
+                    message: reason });
+            }
             continue;
         }
         try {
-            await apply(result.stack, plan.services, plan.pullGit);
+            const message = await apply(result.stack, plan.services, plan.pullGit, plan.buildServices);
+            if (message === SKIPPED) {
+                onResult?.(result.stack, { kind: "skipped",
+                    at: Date.now(),
+                    message: "another action is running on this stack, will retry at the next check" });
+                continue;
+            }
             applied.push(result.stack);
+            onResult?.(result.stack, { kind: "updated",
+                at: Date.now(),
+                message: message ?? "" });
         } catch (e) {
             onError?.(result.stack, e);
+            onResult?.(result.stack, { kind: "failed",
+                at: Date.now(),
+                message: e instanceof Error ? e.message : String(e) });
         }
     }
     return applied;

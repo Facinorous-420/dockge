@@ -19,7 +19,8 @@ import {
 import { InteractiveTerminal, Terminal } from "./terminal";
 import childProcessAsync from "promisify-child-process";
 import { Settings } from "./settings";
-import { buildAutoUpdateCommands, parseRunningServices, runServiceUpdate, ServiceUpdateOutcome, stackUpdateFields, StackUpdateResult } from "./update-check-logic";
+import { parseRunningServices, runServiceUpdate, ServiceUpdateOutcome, SKIPPED, stackUpdateFields, StackUpdateResult } from "./update-check-logic";
+import { runStackAutoUpdate, spawnCapped } from "./auto-update";
 
 export interface DeleteOptions {
     deleteStackFiles: boolean
@@ -666,48 +667,24 @@ export class Stack {
      * --no-deps so depends_on services are not started or recreated. Services that are not
      * running (stopped on purpose) are not restarted.
      */
-    async autoUpdate(services : string[], pullGit : boolean) {
+    async autoUpdate(services : string[], buildServices : string[]) : Promise<string> {
         // Cheap guard: a UI-started action (deploy, update, ...) holds this terminal name
         if (Terminal.getTerminal(getComposeTerminalName("", this.name))) {
             log.info("auto-update", `Skipping stack ${this.name}: another action is running on it`);
-            return;
+            return SKIPPED;
         }
 
-        const run = async (args : string[]) => {
-            await childProcessAsync.spawn("docker", args, {
-                cwd: this.path,
-                encoding: "utf-8",
-            });
-        };
-
-        let buildServices : string[] = [];
-        if (pullGit) {
+        if (buildServices.length > 0) {
             await this.checkBuildx();
-            const serviceRepos = await this.getGitBuildServiceRepos();
-            for (const repo of new Set(serviceRepos.values())) {
-                await childProcessAsync.spawn("git", [ "-c", "safe.directory=*", "pull", "--ff-only" ], {
-                    cwd: path.join(this.path, repo),
-                    encoding: "utf-8",
-                });
-            }
-            buildServices = [ ...serviceRepos.keys() ];
         }
-
-        // Per service: only restart what is already running
-        const ps = await childProcessAsync.spawn("docker", this.getComposeOptions("ps", "--format", "json"), {
-            cwd: this.path,
-            encoding: "utf-8",
+        return runStackAutoUpdate({
+            compose: (command : string, ...args : string[]) => this.getComposeOptions(command, ...args),
+            run: spawnCapped,
+            stackDir: this.path,
+            plan: { services,
+                buildServices },
+            serviceRepos: await this.getGitBuildServiceRepos(),
         });
-        const running = parseRunningServices(ps.stdout?.toString() ?? "");
-
-        const commands = buildAutoUpdateCommands((command : string, ...args : string[]) => this.getComposeOptions(command, ...args), {
-            services,
-            buildServices,
-            running,
-        });
-        for (const args of commands) {
-            await run(args);
-        }
     }
 
     /**

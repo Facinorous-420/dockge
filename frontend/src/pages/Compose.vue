@@ -146,6 +146,11 @@
                     <!-- Containers -->
                     <h4 class="mb-3">{{ $tc("container", 2) }}</h4>
 
+                    <!-- What the last auto update of this stack did (or why it did nothing) -->
+                    <p v-if="!isEditMode && autoLine" class="auto-line form-text mb-3" :class="{ 'is-failed': autoRecord && autoRecord.kind === 'failed' }" :title="autoRecord && autoRecord.message" data-testid="auto-update-line">
+                        {{ autoLine }}
+                    </p>
+
                     <div v-if="isEditMode" class="input-group mb-3">
                         <input
                             v-model="newContainerName"
@@ -316,7 +321,7 @@ import { BModal } from "bootstrap-vue-next";
 import NetworkInput from "../components/NetworkInput.vue";
 import dotenv from "dotenv";
 import { ref } from "vue";
-import { findContainerStatus, findCheckedAt, stackListBadge } from "../update-ui";
+import { autoUpdateLine, findContainerStatus, findCheckedAt, stackListBadge } from "../update-ui";
 import { StatsSubscriber } from "../stats-feed";
 
 const template = `
@@ -390,6 +395,7 @@ export default {
             },
             serviceStatusList: {},
             updateStatus: { autoUpdate: false,
+                autoLast: {},
                 flags: { containers: {},
                     git: {} },
                 results: [] },
@@ -425,6 +431,14 @@ export default {
 
         endpointDisplay() {
             return this.$root.endpointDisplayFunction(this.endpoint);
+        },
+
+        autoRecord() {
+            return this.updateStatus.autoLast?.[this.stack.name] ?? null;
+        },
+
+        autoLine() {
+            return autoUpdateLine(this.autoRecord);
         },
 
         gitAutoUpdateOn() {
@@ -1014,6 +1028,15 @@ export default {
 </script>
 
 <style scoped lang="scss">
+.auto-line {
+    margin-top: -0.5rem;
+
+    &.is-failed {
+        // .form-text sets its colour with !important, so this must too
+        color: var(--destructive) !important;
+    }
+}
+
 @import "../styles/vars.scss";
 
 .terminal {

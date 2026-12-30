@@ -68,11 +68,14 @@ test("planAutoUpdate: nothing unless global is on, and only flagged containers",
     flags = withFlag(flags, "git", "s", null, true);
 
     assert.deepEqual(planAutoUpdate(false, flags, result), { services: [],
+        buildServices: [],
         pullGit: false });
     assert.deepEqual(planAutoUpdate(true, emptyFlags(), result), { services: [],
+        buildServices: [],
         pullGit: false });
     assert.deepEqual(planAutoUpdate(true, flags, result), { services: [ "web" ],
-        pullGit: true });
+        buildServices: [],
+        pullGit: false });
 });
 
 test("withFlag toggles on and off without mutating the input", () => {
@@ -199,6 +202,7 @@ test("badge data does not depend on auto update: update is detected and describe
         behind: 4 }]);
     // Nothing is applied while the global switch is off ...
     assert.deepEqual(planAutoUpdate(false, withFlag(emptyFlags(), "container", "s", "web", true), result), { services: [],
+        buildServices: [],
         pullGit: false });
     // ... but the update is still detected, shown and explained
     assert.equal(result.updateAvailable, true);
@@ -242,13 +246,16 @@ test("global switch: off plans nothing even with flags on; on plans only flagged
         behind: 2 }]);
     let flags = withFlag(withFlag(emptyFlags(), "container", "s", "web", true), "git", "s", null, true);
     assert.deepEqual(planAutoUpdate(false, flags, result), { services: [],
+        buildServices: [],
         pullGit: false });
     // stored flags survive the switch being off, and apply again when it is back on
     assert.deepEqual(flags.containers, { "s/web": true });
     assert.deepEqual(planAutoUpdate(true, flags, result), { services: [ "web" ],
-        pullGit: true });
+        buildServices: [],
+        pullGit: false });
     flags = setFlagIfEnabled(true, flags, "git", "s", null, false);
     assert.deepEqual(planAutoUpdate(true, flags, result), { services: [ "web" ],
+        buildServices: [],
         pullGit: false });
     flags = setFlagIfEnabled(true, flags, "container", "s", "db", true);
     assert.deepEqual(planAutoUpdate(true, flags, result).services.sort(), [ "db", "web" ]);
@@ -303,6 +310,7 @@ test("bulk buttons are only visible while the global switch is on, and follow it
 test("planner plans nothing when global is off, even with all flags stored on", () => {
     const flags = setAllFlags(true, emptyFlags(), KNOWN, true);
     assert.deepEqual(planAutoUpdate(false, flags, updResult("web", "app", 2)), { services: [],
+        buildServices: [],
         pullGit: false });
 });
 

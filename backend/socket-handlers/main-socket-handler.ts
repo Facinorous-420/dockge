@@ -351,6 +351,7 @@ export class MainSocketHandler extends SocketHandler {
                         intervalSeconds: await server.updateChecker.getIntervalSeconds(),
                         results: [ ...server.updateChecker.results.values() ],
                         flags: await server.updateChecker.getFlags(),
+                        autoLast: Object.fromEntries(server.updateChecker.autoLast),
                         autoUpdate: (await Settings.get("autoUpdate")) === true,
                     },
                 });
