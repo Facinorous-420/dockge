@@ -3,9 +3,19 @@
  * so it can be unit tested with a fake `exec`.
  */
 
+import { RegistryLookupError, parseImageRef } from "./registry-digest";
+
 export type ExecFn = (cmd : string, args : string[], cwd? : string) => Promise<string>;
 
-export type ContainerStatus = "update" | "current" | "skipped" | "error";
+/** Looks up the digest the registry currently serves for an image reference. */
+export type RemoteDigestFn = (image : string) => Promise<string>;
+
+/**
+ * update: registry has a newer image; current: up to date; skipped: digest-pinned;
+ * local: locally built, no registry digest; unknown: lookup failed for a transient reason
+ * (rate limit, timeout, login), retried next check; error: anything else.
+ */
+export type ContainerStatus = "update" | "current" | "skipped" | "local" | "unknown" | "error";
 
 export interface ContainerUpdate {
     service : string;
@@ -103,17 +113,29 @@ export function isPinnedByDigest(image : string) : boolean {
  * A multi-arch image is recorded locally by its index digest, so a plain "is the
  * remote digest one of the local RepoDigests" check is enough.
  */
-export function compareDigests(localRepoDigests : string[], remoteDigest : string) : ContainerStatus {
-    const local = localRepoDigests.map((d) => d.split("@")[1] ?? d);
+export function compareDigests(localRepoDigests : string[], remoteDigest : string, image? : string) : ContainerStatus {
+    let candidates = localRepoDigests;
+    const ref = image ? parseImageRef(image) : null;
+    if (ref && !("pinned" in ref)) {
+        // Only digests recorded for this image's own repo count; if none are (mirror, retag), use all
+        const own = localRepoDigests.filter((d) => {
+            const r = parseImageRef(d.split("@")[0]);
+            return !("pinned" in r) && r.registry === ref.registry && r.repository === ref.repository;
+        });
+        if (own.length > 0) {
+            candidates = own;
+        }
+    }
+    const local = candidates.map((d) => d.split("@")[1] ?? d);
     return local.includes(remoteDigest) ? "current" : "update";
 }
 
 /**
  * Check every container of a stack against its registry tag.
- * Locally built images and digest-pinned images are skipped; failures are reported
- * as "error" and never as "update".
+ * Locally built images and digest-pinned images are skipped. A lookup that fails for a
+ * transient reason is "unknown" (retried next check); no failure is ever reported as "update".
  */
-export async function checkContainers(exec : ExecFn, rows : ComposePsRow[], cwd : string) : Promise<ContainerUpdate[]> {
+export async function checkContainers(exec : ExecFn, rows : ComposePsRow[], cwd : string, lookup : RemoteDigestFn) : Promise<ContainerUpdate[]> {
     const out : ContainerUpdate[] = [];
     const remoteCache = new Map<string, Promise<string>>();
 
@@ -126,7 +148,7 @@ export async function checkContainers(exec : ExecFn, rows : ComposePsRow[], cwd 
         };
         out.push(item);
 
-        if (isPinnedByDigest(row.Image)) {
+        if (isPinnedByDigest(row.Image) || "pinned" in parseImageRef(row.Image)) {
             item.status = "skipped";
             item.reason = "pinned by digest";
             continue;
@@ -138,14 +160,13 @@ export async function checkContainers(exec : ExecFn, rows : ComposePsRow[], cwd 
             const digestJson = (await exec("docker", [ "image", "inspect", "--format", "{{json .RepoDigests}}", imageId ], cwd)).trim();
             const repoDigests : string[] = JSON.parse(digestJson || "null") ?? [];
             if (repoDigests.length === 0) {
-                item.status = "skipped";
-                item.reason = "built locally (no registry digest)";
+                item.status = "local";
+                item.reason = "no local digest, image built locally";
                 continue;
             }
 
             if (!remoteCache.has(row.Image)) {
-                remoteCache.set(row.Image, exec("docker", [ "buildx", "imagetools", "inspect", row.Image, "--format", "{{json .Manifest.Digest}}" ], cwd)
-                    .then((s) => JSON.parse(s.trim())));
+                remoteCache.set(row.Image, lookup(row.Image));
             }
             const remoteDigest = await remoteCache.get(row.Image) as string;
             if (typeof remoteDigest !== "string" || !remoteDigest.startsWith("sha256:")) {
@@ -154,10 +175,13 @@ export async function checkContainers(exec : ExecFn, rows : ComposePsRow[], cwd 
 
             item.localDigest = repoDigests[0].split("@")[1];
             item.remoteDigest = remoteDigest;
-            item.status = compareDigests(repoDigests, remoteDigest);
+            item.status = compareDigests(repoDigests, remoteDigest, row.Image);
         } catch (e) {
             item.status = "error";
             item.reason = e instanceof Error ? e.message.split("\n")[0].slice(0, 200) : "unknown error";
+            if (e instanceof RegistryLookupError && e.kind !== "not-found" && e.kind !== "unexpected") {
+                item.status = "unknown";
+            }
         }
     }
     return out;
@@ -208,6 +232,10 @@ export function describeUpdates(result : StackUpdateResult | undefined) : string
     if (behind.length > 0) {
         parts.push("Git behind: " + behind.map((g) => `${g.repo} (${g.behind})`).join(", "));
     }
+    const failed = result.containers.filter((c) => c.status === "unknown" || c.status === "error");
+    if (failed.length > 0) {
+        parts.push("Could not check: " + failed.map((c) => `${c.service} (${c.reason ?? c.status})`).join(", "));
+    }
     return parts.join("; ");
 }
 
@@ -254,6 +282,14 @@ export function withFlag(flags : AutoUpdateFlags, kind : "container" | "git", st
         delete map[key];
     }
     return next;
+}
+
+/** Same as withFlag, but refuses while the global Auto update switch is off. Stored flags are untouched. */
+export function setFlagIfEnabled(globalOn : boolean, flags : AutoUpdateFlags, kind : "container" | "git", stack : string, service : string | null, enabled : boolean) : AutoUpdateFlags {
+    if (globalOn !== true) {
+        throw new Error("Auto update is off: turn on the global Auto update switch in Settings first");
+    }
+    return withFlag(flags, kind, stack, service, enabled);
 }
 
 /**
@@ -305,4 +341,79 @@ export function buildAutoUpdateCommands(
         cmds.push(compose("up", "-d", "--no-deps", ...upServices));
     }
     return cmds;
+}
+
+/**
+ * The fields the stack list carries for the badge. Independent of the auto update setting:
+ * auto update only decides whether updates are applied, never whether they are shown.
+ */
+export function stackUpdateFields(result : StackUpdateResult | undefined) : { updateAvailable : boolean, updateInfo : string } {
+    return {
+        updateAvailable: result?.updateAvailable === true,
+        updateInfo: describeUpdates(result),
+    };
+}
+
+export interface KnownStack {
+    name : string;
+    services : string[];
+    /** true when the stack has git build contexts */
+    hasGit : boolean;
+}
+
+/**
+ * Set every known per-container flag and per-stack git flag in one go.
+ * Refuses while the global Auto update switch is off. Disabling clears every flag, known or stale.
+ */
+export function setAllFlags(globalOn : boolean, flags : AutoUpdateFlags, stacks : KnownStack[], enabled : boolean) : AutoUpdateFlags {
+    if (globalOn !== true) {
+        throw new Error("Auto update is off: turn on the global Auto update switch in Settings first");
+    }
+    if (!enabled) {
+        return emptyFlags();
+    }
+    const next : AutoUpdateFlags = {
+        containers: { ...flags.containers },
+        git: { ...flags.git },
+    };
+    for (const s of stacks) {
+        for (const svc of s.services) {
+            next.containers[`${s.name}/${svc}`] = true;
+        }
+        if (s.hasGit) {
+            next.git[s.name] = true;
+        }
+    }
+    return next;
+}
+
+/**
+ * Apply planned updates. The global switch and the flags are re-read for every stack right
+ * before applying, so turning Auto update off (or a flag off) between plan and apply wins.
+ */
+export async function applyAutoUpdates(
+    results : StackUpdateResult[],
+    readGlobalOn : () => Promise<boolean>,
+    readFlags : () => Promise<AutoUpdateFlags>,
+    apply : (stack : string, services : string[], pullGit : boolean) => Promise<void>,
+    onError? : (stack : string, e : unknown) => void,
+) : Promise<string[]> {
+    const applied : string[] = [];
+    for (const result of results) {
+        const globalOn = await readGlobalOn();
+        if (globalOn !== true) {
+            break;
+        }
+        const plan = planAutoUpdate(globalOn, await readFlags(), result);
+        if (plan.services.length === 0 && !plan.pullGit) {
+            continue;
+        }
+        try {
+            await apply(result.stack, plan.services, plan.pullGit);
+            applied.push(result.stack);
+        } catch (e) {
+            onError?.(result.stack, e);
+        }
+    }
+    return applied;
 }

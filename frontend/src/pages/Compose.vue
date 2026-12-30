@@ -63,6 +63,21 @@
                         </BDropdownItem>
                     </BDropdown>
 
+                    <!-- Git stacks: auto update of the git repo(s). Only shown while the global Auto update switch is on -->
+                    <div v-if="!isEditMode && gitRepos.length > 0 && updateStatus.autoUpdate" class="btn-group me-2" role="group">
+                        <button
+                            class="btn"
+                            :class="gitAutoUpdateOn ? 'btn-primary' : 'btn-normal'"
+                            :aria-pressed="gitAutoUpdateOn"
+                            :title="$t('autoUpdateGitHint')"
+                            data-testid="auto-update-git-toggle"
+                            @click="setGitAutoUpdate(!gitAutoUpdateOn)"
+                        >
+                            <font-awesome-icon icon="code-branch" class="me-1" />
+                            {{ $t("autoUpdateGit") }}: {{ gitAutoUpdateOn ? $t("On") : $t("Off") }}
+                        </button>
+                    </div>
+
                     <button v-if="!isEditMode && active" class="btn btn-normal" :disabled="processing" @click="stopStack">
                         <font-awesome-icon icon="stop" class="me-1" />
                         {{ $t("stopStack") }}
@@ -153,6 +168,10 @@
                             :serviceStatus="serviceStatusList[name]"
                             :dockerStats="dockerStats"
                             :processing="processing"
+                            :auto-update-enabled="updateStatus.autoUpdate"
+                            :auto-update-on="updateStatus.flags.containers[stack.name + '/' + name] === true"
+                            :update-status="updateStatusFor(name)"
+                            @set-auto-update="setAutoUpdate"
                             @start-service="startService"
                             @stop-service="stopService"
                             @restart-service="restartService"
@@ -309,6 +328,7 @@ let yamlErrorTimeout = null;
 
 let serviceStatusTimeout = null;
 let dockerStatsTimeout = null;
+let updateStatusTimeout = null;
 
 export default {
     components: {
@@ -364,6 +384,10 @@ export default {
 
             },
             serviceStatusList: {},
+            updateStatus: { autoUpdate: false,
+                flags: { containers: {},
+                    git: {} },
+                results: [] },
             dockerStats: {},
             isEditMode: false,
             submitted: false,
@@ -377,6 +401,10 @@ export default {
     computed: {
         endpointDisplay() {
             return this.$root.endpointDisplayFunction(this.endpoint);
+        },
+
+        gitAutoUpdateOn() {
+            return this.updateStatus.flags.git[this.stack.name] === true;
         },
 
         gitRepos() {
@@ -461,6 +489,10 @@ export default {
         },
     },
     watch: {
+        "globalStack.updateInfo"() {
+            this.requestUpdateStatus();
+        },
+
         "stack.composeYAML": {
             handler() {
                 if (this.editorFocus) {
@@ -543,11 +575,52 @@ export default {
 
         this.requestServiceStatus();
         this.requestDockerStats();
+        this.requestUpdateStatus();
+        this.$root.getSocket().on("updateStatusChanged", this.requestUpdateStatus);
     },
     unmounted() {
+        clearTimeout(updateStatusTimeout);
+        this.$root.getSocket().off("updateStatusChanged", this.requestUpdateStatus);
 
     },
     methods: {
+        requestUpdateStatus() {
+            if (this.isAdd) {
+                return;
+            }
+            this.$root.getSocket().emit("getUpdateStatus", (res) => {
+                if (res.ok) {
+                    this.updateStatus = res.data;
+                }
+            });
+            // Pick up changes made elsewhere (global Auto update switch, background checks)
+            clearTimeout(updateStatusTimeout);
+            updateStatusTimeout = setTimeout(() => this.requestUpdateStatus(), 15000);
+        },
+
+        updateStatusFor(service) {
+            const result = this.updateStatus.results.find((r) => r.stack === this.stack.name);
+            return result?.containers.find((c) => c.service === service) ?? null;
+        },
+
+        setAutoUpdate(service, enabled) {
+            this.$root.getSocket().emit("setAutoUpdateFlag", "container", this.stack.name, service, enabled, (res) => {
+                if (!res.ok) {
+                    this.$root.toastRes(res);
+                }
+                this.requestUpdateStatus();
+            });
+        },
+
+        setGitAutoUpdate(enabled) {
+            this.$root.getSocket().emit("setAutoUpdateFlag", "git", this.stack.name, null, enabled, (res) => {
+                if (!res.ok) {
+                    this.$root.toastRes(res);
+                }
+                this.requestUpdateStatus();
+            });
+        },
+
         startServiceStatusTimeout() {
             clearTimeout(serviceStatusTimeout);
             serviceStatusTimeout = setTimeout(async () => {
@@ -607,6 +680,7 @@ export default {
             console.log("exitAction");
             this.stopServiceStatusTimeout = true;
             this.stopDockerStatsTimeout = true;
+            clearTimeout(updateStatusTimeout);
             clearTimeout(serviceStatusTimeout);
             clearTimeout(dockerStatsTimeout);
 

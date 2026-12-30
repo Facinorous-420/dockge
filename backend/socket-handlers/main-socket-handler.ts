@@ -323,6 +323,11 @@ export class MainSocketHandler extends SocketHandler {
 
                 server.sendInfo(socket);
 
+                // Let every open page of this user pick up the global Auto update switch live
+                if (socket.userID) {
+                    server.io.to(socket.userID.toString()).emit("updateStatusChanged");
+                }
+
             } catch (e) {
                 if (e instanceof Error) {
                     callback({
@@ -344,6 +349,7 @@ export class MainSocketHandler extends SocketHandler {
                         checking: server.updateChecker.checking,
                         results: [ ...server.updateChecker.results.values() ],
                         flags: await server.updateChecker.getFlags(),
+                        autoUpdate: (await Settings.get("autoUpdate")) === true,
                     },
                 });
             } catch (e) {
@@ -376,6 +382,27 @@ export class MainSocketHandler extends SocketHandler {
                 }
                 await server.updateChecker.setFlag(kind, stack, typeof service === "string" ? service : null, enabled === true);
                 log.info("auto-update", `Auto update for ${kind} ${stack}${service ? "/" + service : ""} set to ${enabled === true}`);
+                callback({
+                    ok: true,
+                    msg: "Saved",
+                });
+            } catch (e) {
+                callbackError(e, callback);
+            }
+        });
+
+        // Bulk: set every known container and git flag at once (one call, refused while global is off)
+        socket.on("setAllAutoUpdateFlags", async (enabled : unknown, callback) => {
+            try {
+                checkLogin(socket);
+                if (typeof enabled !== "boolean") {
+                    throw new ValidationError("Invalid value");
+                }
+                const count = await server.updateChecker.setAllFlags(enabled);
+                log.info("auto-update", `Bulk: Auto update ${enabled ? "enabled" : "disabled"} for all known containers and git stacks (${count} flags)`);
+                if (socket.userID) {
+                    server.io.to(socket.userID.toString()).emit("updateStatusChanged");
+                }
                 callback({
                     ok: true,
                     msg: "Saved",

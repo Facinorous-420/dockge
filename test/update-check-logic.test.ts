@@ -1,16 +1,17 @@
 import { test } from "node:test";
+import { RegistryLookupError } from "../backend/registry-digest";
 import assert from "node:assert/strict";
 import {
     buildStackResult, checkContainers, checkGitRepo, compareDigests, describeUpdates, emptyFlags,
-    isCheckDue, normalizeIntervalHours, parseComposePs, planAutoUpdate, withFlag, ExecFn,
-    buildAutoUpdateCommands, parseRunningServices,
+    isCheckDue, normalizeIntervalHours, parseComposePs, planAutoUpdate, setFlagIfEnabled, withFlag, ExecFn,
+    buildAutoUpdateCommands, parseRunningServices, RemoteDigestFn, stackUpdateFields,
 } from "../backend/update-check-logic";
 
 const A = "sha256:" + "a".repeat(64);
 const B = "sha256:" + "b".repeat(64);
 
-/** Fake docker: container id -> [local repo digests], image ref -> remote digest */
-function fakeExec(local : Record<string, string[]>, remote : Record<string, string>) : ExecFn {
+/** Fake docker: container id -> [local repo digests] */
+function fakeExec(local : Record<string, string[]>) : ExecFn {
     return async (cmd, args) => {
         if (cmd === "docker" && args[0] === "inspect") {
             return "sha256:img-" + args[args.length - 1] + "\n";
@@ -19,13 +20,6 @@ function fakeExec(local : Record<string, string[]>, remote : Record<string, stri
             const id = args[args.length - 1].replace("sha256:img-", "");
             return JSON.stringify(local[id] ?? []);
         }
-        if (cmd === "docker" && args[0] === "buildx") {
-            const r = remote[args[3]];
-            if (!r) {
-                throw new Error("manifest unknown");
-            }
-            return JSON.stringify(r);
-        }
         throw new Error("unexpected " + cmd + " " + args.join(" "));
     };
 }
@@ -33,44 +27,6 @@ function fakeExec(local : Record<string, string[]>, remote : Record<string, stri
 test("compareDigests: matching digest is current, different is update", () => {
     assert.equal(compareDigests([ "nginx@" + A ], A), "current");
     assert.equal(compareDigests([ "nginx@" + A ], B), "update");
-});
-
-test("checkContainers flags only the container whose remote digest moved", async () => {
-    const rows = parseComposePs(JSON.stringify([
-        { Service: "web",
-            Name: "s-web-1",
-            Image: "nginx:1",
-            ID: "c1" },
-        { Service: "db",
-            Name: "s-db-1",
-            Image: "postgres:16",
-            ID: "c2" },
-    ]));
-    const res = await checkContainers(fakeExec({ c1: [ "nginx@" + A ],
-        c2: [ "postgres@" + A ] }, { "nginx:1": B,
-        "postgres:16": A }), rows, "/tmp");
-    assert.deepEqual(res.map((c) => [ c.service, c.status ]), [[ "web", "update" ], [ "db", "current" ]]);
-});
-
-test("checkContainers skips locally built and digest-pinned images, and reports registry errors as error", async () => {
-    const rows = parseComposePs([
-        JSON.stringify({ Service: "app",
-            Name: "a",
-            Image: "local-app",
-            ID: "c1" }),
-        JSON.stringify({ Service: "pin",
-            Name: "p",
-            Image: "x@" + A,
-            ID: "c2" }),
-        JSON.stringify({ Service: "gone",
-            Name: "g",
-            Image: "ghost:1",
-            ID: "c3" }),
-    ].join("\n"));
-    const res = await checkContainers(fakeExec({ c1: [],
-        c3: [ "ghost@" + A ] }, {}), rows, "/tmp");
-    assert.deepEqual(res.map((c) => c.status), [ "skipped", "skipped", "error" ]);
-    assert.equal(buildStackResult("s", 1, res, []).updateAvailable, false);
 });
 
 test("checkGitRepo counts commits behind and never throws", async () => {
@@ -189,4 +145,217 @@ test("parseRunningServices: only running containers count", () => {
             State: "exited" }),
     ].join("\n");
     assert.deepEqual([ ...parseRunningServices(out) ], [ "web" ]);
+});
+
+const ps = (rows : [string, string, string][]) => parseComposePs(JSON.stringify(rows.map(([ Service, Image, ID ]) => ({ Service,
+    Name: "s-" + Service + "-1",
+    Image,
+    ID }))));
+
+test("checkContainers flags only the container whose remote digest moved", async () => {
+    const lookup : RemoteDigestFn = async (image) => (image === "nginx:1" ? B : A);
+    const res = await checkContainers(fakeExec({ c1: [ "nginx@" + A ],
+        c2: [ "postgres@" + A ] }), ps([[ "web", "nginx:1", "c1" ], [ "db", "postgres:16", "c2" ]]), "/tmp", lookup);
+    assert.deepEqual(res.map((c) => [ c.service, c.status ]), [[ "web", "update" ], [ "db", "current" ]]);
+});
+
+test("multi-arch: compares the index digest, not a per-platform digest", async () => {
+    const INDEX = "sha256:" + "1".repeat(64);
+    const PLATFORM = "sha256:" + "2".repeat(64);
+    // Local RepoDigests records the index digest. Registry still serves the same index.
+    const same = await checkContainers(fakeExec({ c1: [ "nginx@" + INDEX ] }), ps([[ "web", "nginx", "c1" ]]), "/tmp", async () => INDEX);
+    assert.equal(same[0].status, "current");
+    // A per-platform digest must never be what we compare against: it would read as "update"
+    const wrong = await checkContainers(fakeExec({ c1: [ "nginx@" + INDEX ] }), ps([[ "web", "nginx", "c1" ]]), "/tmp", async () => PLATFORM);
+    assert.equal(wrong[0].status, "update");
+    // Several RepoDigests (pulled from two repos): any match counts
+    assert.equal(compareDigests([ "a/b@" + PLATFORM, "nginx@" + INDEX ], INDEX), "current");
+});
+
+test("checkContainers: local build, pinned, lookup failures; failures are never an update", async () => {
+    const mk = (kind : "rate-limited" | "needs-login" | "timeout" | "not-found" | "unexpected") : RemoteDigestFn => async () => {
+        throw new RegistryLookupError(kind, kind === "rate-limited" ? "rate limited by the registry" : "reason " + kind);
+    };
+    const rows = ps([[ "app", "local-app", "c1" ], [ "pin", "x@" + A, "c2" ], [ "hub", "nginx", "c3" ]]);
+    const local = fakeExec({ c1: [],
+        c3: [ "nginx@" + A ] });
+
+    const res = await checkContainers(local, rows, "/tmp", mk("rate-limited"));
+    assert.deepEqual(res.map((c) => c.status), [ "local", "skipped", "unknown" ]);
+    assert.match(res[0].reason ?? "", /no local digest, image built locally/);
+    assert.match(res[2].reason ?? "", /rate limited/);
+    assert.equal(buildStackResult("s", 1, res, []).updateAvailable, false);
+
+    for (const kind of [ "needs-login", "timeout" ] as const) {
+        assert.equal((await checkContainers(local, rows, "/tmp", mk(kind)))[2].status, "unknown");
+    }
+    assert.equal((await checkContainers(local, rows, "/tmp", mk("not-found")))[2].status, "error");
+    assert.equal((await checkContainers(local, rows, "/tmp", async () => {
+        throw new Error("boom");
+    }))[2].status, "error");
+});
+
+test("badge data does not depend on auto update: update is detected and described with it off", () => {
+    const result = buildStackResult("s", 1, [
+        { service: "web",
+            container: "c",
+            image: "nginx",
+            status: "update" },
+        { service: "db",
+            container: "d",
+            image: "pg",
+            status: "unknown",
+            reason: "rate limited by the registry" },
+    ], [{ repo: "app",
+        behind: 4 }]);
+    // Nothing is applied while the global switch is off ...
+    assert.deepEqual(planAutoUpdate(false, withFlag(emptyFlags(), "container", "s", "web", true), result), { services: [],
+        pullGit: false });
+    // ... but the update is still detected, shown and explained
+    assert.equal(result.updateAvailable, true);
+    assert.equal(describeUpdates(result), "New image: web; Git behind: app (4); Could not check: db (rate limited by the registry)");
+    assert.equal(stackUpdateFields(result).updateAvailable, true);
+    assert.equal(stackUpdateFields(undefined).updateAvailable, false);
+});
+
+test("compareDigests: only digests of the image's own repo count when the image is known", () => {
+    // Same digest recorded for a different repo must not make nginx look current
+    assert.equal(compareDigests([ "other/thing@" + A, "nginx@" + B ], A, "nginx"), "update");
+    assert.equal(compareDigests([ "other/thing@" + A, "nginx@" + A ], A, "nginx:1.27"), "current");
+    assert.equal(compareDigests([ "docker.io/library/nginx@" + A ], A, "nginx"), "current");
+    assert.equal(compareDigests([ "ghcr.io/foo/bar@" + A ], A, "ghcr.io/foo/bar:v2"), "current");
+    // Nothing matches the repo name (mirror / retag): fall back to any-digest match
+    assert.equal(compareDigests([ "mirror/x@" + A ], A, "nginx"), "current");
+});
+
+test("setFlagIfEnabled: global off refuses every flag change and keeps stored flags", () => {
+    const stored = withFlag(withFlag(emptyFlags(), "container", "s", "web", true), "git", "s", null, true);
+    assert.throws(() => setFlagIfEnabled(false, stored, "container", "s", "db", true), /Auto update is off/);
+    assert.throws(() => setFlagIfEnabled(false, stored, "container", "s", "web", false), /Auto update is off/);
+    assert.throws(() => setFlagIfEnabled(false, stored, "git", "s", null, false), /Auto update is off/);
+    assert.throws(() => setFlagIfEnabled(undefined as unknown as boolean, stored, "git", "s", null, false), /Auto update is off/);
+    assert.deepEqual(stored.containers, { "s/web": true });
+    assert.deepEqual(stored.git, { s: true });
+});
+
+test("global switch: off plans nothing even with flags on; on plans only flagged items and accepts flag changes", () => {
+    const result = buildStackResult("s", 1, [
+        { service: "web",
+            container: "s-web-1",
+            image: "nginx",
+            status: "update" },
+        { service: "db",
+            container: "s-db-1",
+            image: "pg",
+            status: "update" },
+    ], [{ repo: "app",
+        behind: 2 }]);
+    let flags = withFlag(withFlag(emptyFlags(), "container", "s", "web", true), "git", "s", null, true);
+    assert.deepEqual(planAutoUpdate(false, flags, result), { services: [],
+        pullGit: false });
+    // stored flags survive the switch being off, and apply again when it is back on
+    assert.deepEqual(flags.containers, { "s/web": true });
+    assert.deepEqual(planAutoUpdate(true, flags, result), { services: [ "web" ],
+        pullGit: true });
+    flags = setFlagIfEnabled(true, flags, "git", "s", null, false);
+    assert.deepEqual(planAutoUpdate(true, flags, result), { services: [ "web" ],
+        pullGit: false });
+    flags = setFlagIfEnabled(true, flags, "container", "s", "db", true);
+    assert.deepEqual(planAutoUpdate(true, flags, result).services.sort(), [ "db", "web" ]);
+});
+
+// ---- Round 2: bulk flags, double gate, apply path ----
+import { applyAutoUpdates, setAllFlags, KnownStack } from "../backend/update-check-logic";
+import { bulkButtonsVisible } from "../frontend/src/update-ui";
+
+const KNOWN : KnownStack[] = [
+    { name: "web",
+        services: [ "app", "db" ],
+        hasGit: true },
+    { name: "tools",
+        services: [ "x" ],
+        hasGit: false },
+];
+
+function updResult(stack : string, service : string, behind = 0) {
+    return buildStackResult(stack, 1, [ { service,
+        container: stack + "-" + service,
+        image: "i",
+        status: "update" } ], behind ? [ { repo: ".",
+        behind } ] : []);
+}
+
+test("setAllFlags enable sets every known container and git flag", () => {
+    const next = setAllFlags(true, emptyFlags(), KNOWN, true);
+    assert.deepEqual(next.containers, { "web/app": true,
+        "web/db": true,
+        "tools/x": true });
+    assert.deepEqual(next.git, { web: true });
+});
+
+test("setAllFlags disable clears every flag", () => {
+    const on = setAllFlags(true, emptyFlags(), KNOWN, true);
+    assert.deepEqual(setAllFlags(true, on, KNOWN, false), emptyFlags());
+});
+
+test("setAllFlags is refused while global is off, with a clear error", () => {
+    assert.throws(() => setAllFlags(false, emptyFlags(), KNOWN, true), /global Auto update switch/);
+    assert.throws(() => setAllFlags(false, emptyFlags(), KNOWN, false), /Auto update is off/);
+});
+
+test("bulk buttons are only visible while the global switch is on, and follow it live", () => {
+    assert.equal(bulkButtonsVisible({ autoUpdate: true }), true);
+    assert.equal(bulkButtonsVisible({ autoUpdate: false }), false);
+    assert.equal(bulkButtonsVisible({}), false);
+    assert.equal(bulkButtonsVisible(null), false);
+});
+
+test("planner plans nothing when global is off, even with all flags stored on", () => {
+    const flags = setAllFlags(true, emptyFlags(), KNOWN, true);
+    assert.deepEqual(planAutoUpdate(false, flags, updResult("web", "app", 2)), { services: [],
+        pullGit: false });
+});
+
+test("apply path applies nothing when global is off, even with stored flags on", async () => {
+    const flags = setAllFlags(true, emptyFlags(), KNOWN, true);
+    const calls : string[] = [];
+    const applied = await applyAutoUpdates([ updResult("web", "app", 2) ], async () => false, async () => flags, async (s) => {
+        calls.push(s);
+    });
+    assert.deepEqual(calls, []);
+    assert.deepEqual(applied, []);
+});
+
+test("apply path stops when global is switched off between plan and apply", async () => {
+    const flags = setAllFlags(true, emptyFlags(), KNOWN, true);
+    let reads = 0;
+    const calls : string[] = [];
+    await applyAutoUpdates([ updResult("web", "app"), updResult("tools", "x") ], async () => ++reads <= 1, async () => flags, async (s) => {
+        calls.push(s);
+    });
+    assert.deepEqual(calls, [ "web" ]);
+});
+
+test("apply path respects a flag cleared after planning, and only touches flagged services", async () => {
+    let flags = withFlag(emptyFlags(), "container", "web", "app", true);
+    const calls : string[][] = [];
+    const r = buildStackResult("web", 1, [
+        { service: "app",
+            container: "a",
+            image: "i",
+            status: "update" },
+        { service: "db",
+            container: "d",
+            image: "i",
+            status: "update" },
+    ], []);
+    await applyAutoUpdates([ r ], async () => true, async () => flags, async (_s, services) => {
+        calls.push(services);
+    });
+    assert.deepEqual(calls, [ [ "app" ] ]);
+    flags = emptyFlags();
+    await applyAutoUpdates([ r ], async () => true, async () => flags, async (_s, services) => {
+        calls.push(services);
+    });
+    assert.equal(calls.length, 1);
 });

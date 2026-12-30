@@ -6,6 +6,10 @@
                 <div class="image mb-2">
                     <span class="me-1">{{ imageName }}:</span><span class="tag">{{ imageTag }}</span>
                 </div>
+                <div v-if="!isEditMode && updateStatus && showUpdateStatus" class="mt-2" data-testid="update-status">
+                    <span class="badge me-1" :class="updateStatus.status === 'update' ? 'bg-warning text-dark' : 'bg-secondary'" :title="updateStatus.reason">{{ updateStatusText }}</span>
+                    <span v-if="updateStatus.reason && updateStatus.status !== 'update'" class="form-text">{{ updateStatus.reason }}</span>
+                </div>
                 <div v-if="!isEditMode">
                     <span class="badge me-1" :class="bgStyle">{{ status }}</span>
 
@@ -16,6 +20,19 @@
             </div>
             <div class="col-7">
                 <div class="function">
+                    <div v-if="!isEditMode && autoUpdateEnabled" class="btn-group me-2" role="group">
+                        <button
+                            class="btn"
+                            :class="autoUpdateOn ? 'btn-primary' : 'btn-normal'"
+                            :aria-pressed="autoUpdateOn"
+                            :title="$t('autoUpdateContainerHint')"
+                            data-testid="auto-update-toggle"
+                            @click="$emit('set-auto-update', name, !autoUpdateOn)"
+                        >
+                            <font-awesome-icon icon="arrows-rotate" class="me-1" />
+                            {{ $t("autoUpdate") }}: {{ autoUpdateOn ? $t("On") : $t("Off") }}
+                        </button>
+                    </div>
                     <div class="btn-group me-2" role="group">
                         <router-link v-if="!isEditMode && isRunning" class="btn btn-normal" :to="terminalRouteLink" disabled="">
                             <font-awesome-icon icon="terminal" />
@@ -224,12 +241,25 @@ export default defineComponent({
         processing: {
             type: Boolean,
             default: false,
-        }
+        },
+        autoUpdateEnabled: {
+            type: Boolean,
+            default: false,
+        },
+        autoUpdateOn: {
+            type: Boolean,
+            default: false,
+        },
+        updateStatus: {
+            type: Object,
+            default: null,
+        },
     },
     emits: [
         "start-service",
         "stop-service",
-        "restart-service"
+        "restart-service",
+        "set-auto-update"
     ],
     data() {
         return {
@@ -245,6 +275,20 @@ export default defineComponent({
                 list.push(networkName);
             }
             return list;
+        },
+
+        showUpdateStatus() {
+            return this.updateStatus.status !== "current" && this.updateStatus.status !== "skipped";
+        },
+
+        updateStatusText() {
+            const map = {
+                update: this.$t("updateAvailable"),
+                local: this.$t("localBuild"),
+                unknown: this.$t("updateCheckUnknown"),
+                error: this.$t("updateCheckError"),
+            };
+            return map[this.updateStatus.status] ?? this.updateStatus.status;
         },
 
         bgStyle() {

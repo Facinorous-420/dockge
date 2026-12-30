@@ -1,12 +1,14 @@
 import childProcessAsync from "promisify-child-process";
 import path from "path";
+import yaml from "yaml";
 import { DockgeServer } from "./dockge-server";
 import { log } from "./log";
 import { Settings } from "./settings";
 import { Stack } from "./stack";
+import { fetchRemoteDigest } from "./registry-digest";
 import {
     AutoUpdateFlags, buildStackResult, checkContainers, checkGitRepo, emptyFlags, ExecFn, GitUpdate, isCheckDue,
-    parseComposePs, planAutoUpdate, StackUpdateResult, withFlag
+    parseComposePs, applyAutoUpdates, StackUpdateResult, setFlagIfEnabled, setAllFlags, KnownStack
 } from "./update-check-logic";
 
 const exec : ExecFn = async (cmd, args, cwd) => {
@@ -71,8 +73,41 @@ export class UpdateChecker {
     }
 
     async setFlag(kind : "container" | "git", stack : string, service : string | null, enabled : boolean) {
-        const next = withFlag(await this.getFlags(), kind, stack, service, enabled);
+        const globalOn = (await Settings.get("autoUpdate")) === true;
+        const next = setFlagIfEnabled(globalOn, await this.getFlags(), kind, stack, service, enabled);
         await Settings.set("autoUpdateFlags", next, "autoUpdate");
+    }
+
+    /** Every managed stack with its compose services and whether it has git build contexts. */
+    async getKnownStacks() : Promise<KnownStack[]> {
+        const stackList = await Stack.getStackList(this.server, false);
+        const known : KnownStack[] = [];
+        for (const [ name, stack ] of stackList) {
+            if (!stack.isManagedByDockge) {
+                continue;
+            }
+            let services : string[] = [];
+            try {
+                services = Object.keys(yaml.parse(stack.composeYAML)?.services ?? {});
+            } catch (e) {
+                // unreadable compose file: no services known
+            }
+            known.push({
+                name,
+                services,
+                hasGit: (await stack.getGitBuildRepos()).length > 0,
+            });
+        }
+        return known;
+    }
+
+    /** Enable or disable every known per-container and git flag in one write. Refused while global is off. */
+    async setAllFlags(enabled : boolean) : Promise<number> {
+        const globalOn = (await Settings.get("autoUpdate")) === true;
+        const stacks = await this.getKnownStacks();
+        const next = setAllFlags(globalOn, await this.getFlags(), stacks, enabled);
+        await Settings.set("autoUpdateFlags", next, "autoUpdate");
+        return stacks.reduce((n, s) => n + s.services.length + (s.hasGit ? 1 : 0), 0);
     }
 
     /** Check every stack now. Concurrent calls are ignored while a check runs. */
@@ -115,7 +150,7 @@ export class UpdateChecker {
 
     protected async checkStack(stack : Stack) : Promise<StackUpdateResult> {
         const rows = parseComposePs(await exec("docker", stack.getComposeOptions("ps", "-a", "--format", "json"), stack.path));
-        const containers = await checkContainers(exec, rows, stack.path);
+        const containers = await checkContainers(exec, rows, stack.path, (image) => fetchRemoteDigest(image));
         const git : GitUpdate[] = [];
         for (const repo of await stack.getGitBuildRepos()) {
             git.push(await checkGitRepo(exec, repo, path.join(stack.path, repo)));
@@ -124,24 +159,21 @@ export class UpdateChecker {
     }
 
     protected async autoUpdate(stackList : Map<string, Stack>) {
-        const globalOn = (await Settings.get("autoUpdate")) === true;
-        if (!globalOn) {
-            return;
-        }
-        const flags = await this.getFlags();
-        for (const result of this.results.values()) {
-            const plan = planAutoUpdate(globalOn, flags, result);
-            const stack = stackList.get(result.stack);
-            if (!stack || (plan.services.length === 0 && !plan.pullGit)) {
-                continue;
-            }
-            try {
-                log.info("auto-update", `Updating stack ${result.stack}: services=[${plan.services.join(", ")}] git=${plan.pullGit}`);
-                await stack.autoUpdate(plan.services, plan.pullGit);
-                log.info("auto-update", `Updated stack ${result.stack} OK`);
-            } catch (e) {
-                log.error("auto-update", `Failed to update stack ${result.stack}: ${e instanceof Error ? e.message : e}`);
-            }
-        }
+        // Global switch and flags are re-read per stack inside applyAutoUpdates
+        await applyAutoUpdates(
+            [ ...this.results.values() ],
+            async () => (await Settings.get("autoUpdate")) === true,
+            () => this.getFlags(),
+            async (name, services, pullGit) => {
+                const stack = stackList.get(name);
+                if (!stack) {
+                    return;
+                }
+                log.info("auto-update", `Updating stack ${name}: services=[${services.join(", ")}] git=${pullGit}`);
+                await stack.autoUpdate(services, pullGit);
+                log.info("auto-update", `Updated stack ${name} OK`);
+            },
+            (name, e) => log.error("auto-update", `Failed to update stack ${name}: ${e instanceof Error ? e.message : e}`),
+        );
     }
 }
