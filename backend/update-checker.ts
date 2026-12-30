@@ -224,11 +224,14 @@ export class UpdateChecker {
 
     /** One lookup function for a sweep: deduped, capped (global and per registry), dead registries fail fast. */
     protected newLookup() {
-        const { lookup } = createSweepLookup((image) => fetchRemoteDigest(image, undefined, { tokens: this.tokens }), { globalCap: 8,
-            perRegistryCap: 4 });
-        return lookup;
+        const { lookup, lookupChildren } = createSweepLookup((image) => fetchRemoteDigest(image, undefined, { tokens: this.tokens }), {
+            globalCap: 8,
+            perRegistryCap: 4,
+            rawChildren: (image) => fetchIndexChildren(image, undefined, { tokens: this.tokens }),
+        });
+        return { lookup,
+            lookupChildren };
     }
-
     /**
      * Re-check stacks right now (after an update from any path) and replace their stored results,
      * so the badges clear or refresh live. Never throws.
@@ -260,11 +263,11 @@ export class UpdateChecker {
         return this.recheckStacks([ name ]);
     }
 
-    protected async checkStack(stack : Stack, lookup : (image : string) => Promise<string>) : Promise<StackUpdateResult> {
+    protected async checkStack(stack : Stack, lookups : { lookup : (image : string) => Promise<string>, lookupChildren : (image : string) => Promise<string[]> }) : Promise<StackUpdateResult> {
         const startedAt = Date.now();
         const rows = parseComposePs(await this.exec("docker", stack.getComposeOptions("ps", "-a", "--format", "json"), stack.path));
-        const containers = await checkContainers(this.exec, rows, stack.path, lookup, {
-            lookupChildren: (image) => fetchIndexChildren(image, undefined, { tokens: this.tokens }),
+        const containers = await checkContainers(this.exec, rows, stack.path, lookups.lookup, {
+            lookupChildren: lookups.lookupChildren,
         });
         const git : GitUpdate[] = [];
         const serviceRepos = Object.fromEntries(await stack.getGitBuildServiceRepos());

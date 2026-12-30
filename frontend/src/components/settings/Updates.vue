@@ -143,7 +143,7 @@ export default {
 
         saveInterval() {
             try {
-                const seconds = validateIntervalSeconds(toIntervalSeconds(Number(this.intervalValue), this.intervalUnit));
+                const seconds = validateIntervalSeconds(Math.round(toIntervalSeconds(Number(this.intervalValue), this.intervalUnit)));
                 this.intervalError = "";
                 this.settings.updateCheckIntervalSeconds = seconds;
                 this.saveSettings();

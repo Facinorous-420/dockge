@@ -19,7 +19,7 @@ import {
 import { InteractiveTerminal, Terminal } from "./terminal";
 import childProcessAsync from "promisify-child-process";
 import { Settings } from "./settings";
-import { buildAutoUpdateCommands, parseRunningServices, runServiceUpdate, stackUpdateFields, StackUpdateResult } from "./update-check-logic";
+import { buildAutoUpdateCommands, parseRunningServices, runServiceUpdate, ServiceUpdateOutcome, stackUpdateFields, StackUpdateResult } from "./update-check-logic";
 
 export interface DeleteOptions {
     deleteStackFiles: boolean
@@ -834,10 +834,10 @@ export class Stack {
     /**
      * Update ONE service (the per-container Update button, a manual action: it does not depend on the
      * Auto update switch). `compose pull <service>` then `compose up -d --no-deps <service>`: no other
-     * service is touched and there is no --remove-orphans. A stopped service is only pulled.
+     * service is touched and there is no --remove-orphans. A stopped service is pulled and recreated with `up --no-start`, it stays stopped.
      * Services built from a git repo are refused: those are updated from the stack page.
      */
-    async updateService(socket: DockgeSocket, serviceName: string) {
+    async updateService(socket: DockgeSocket, serviceName: string) : Promise<ServiceUpdateOutcome> {
         const services = Object.keys(yaml.parse(this.composeYAML)?.services ?? {});
         if (!services.includes(serviceName)) {
             throw new ValidationError(`Unknown service ${serviceName}`);
@@ -847,7 +847,7 @@ export class Stack {
         }
 
         const terminalName = getComposeTerminalName(socket.endpoint, this.name);
-        await runServiceUpdate({
+        return await runServiceUpdate({
             compose: (command : string, ...args : string[]) => this.getComposeOptions(command, ...args),
             service: serviceName,
             isRunning: async () => {

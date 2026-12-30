@@ -22,10 +22,10 @@ export function normalizeIntervalSeconds(value : unknown) : number {
 
 /** Strict version for user input: out of range is an error with a readable message. */
 export function validateIntervalSeconds(value : unknown) : number {
-    const n = Number(value);
-    if (value === null || value === "" || !Number.isFinite(n)) {
+    if (typeof value !== "number" || !Number.isFinite(value) || !Number.isInteger(value)) {
         throw new Error("The update check interval must be a number");
     }
+    const n = value;
     if (n < MIN_INTERVAL_SECONDS) {
         throw new Error("The update check interval must be at least 5 minutes");
     }

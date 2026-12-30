@@ -269,10 +269,10 @@ export class DockerSocketHandler extends AgentSocketHandler {
                 }
 
                 const stack = await Stack.getStack(server, stackName);
-                await stack.updateService(socket, serviceName);
+                const outcome = await stack.updateService(socket, serviceName);
                 callbackResult({
                     ok: true,
-                    msg: "Service " + serviceName + " updated",
+                    msg: outcome === "recreated-stopped" ? "Service " + serviceName + ": new image pulled and the container recreated, it is still stopped" : "Service " + serviceName + ": new image pulled and the container recreated",
                 }, callback);
                 server.sendStackList();
             } catch (e) {

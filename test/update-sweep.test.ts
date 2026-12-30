@@ -221,3 +221,44 @@ test("refreshStacks: a stack that no longer exists is dropped", async () => {
         notify: () => {} });
     assert.equal(store.has("gone"), false);
 });
+
+test("refreshStacks: an older re-check never replaces a newer stored result (out of order)", async () => {
+    const newer = { ...result("s", false),
+        checkedAt: 200 };
+    const older = { ...result("s", true),
+        checkedAt: 100 };
+    const store = new Map([[ "s", newer ]]);
+    await refreshStacks(store, [ "s" ], async () => older, { persist: async () => {},
+        notify: () => {} });
+    assert.equal(store.get("s")?.checkedAt, 200);
+    assert.equal(store.get("s")?.updateAvailable, false);
+    await refreshStacks(store, [ "s" ], async () => ({ ...older,
+        checkedAt: 300 }), { persist: async () => {},
+        notify: () => {} });
+    assert.equal(store.get("s")?.checkedAt, 300);
+});
+
+test("sweep lookup: children lookups are deduped, capped and fail fast like digest lookups", async () => {
+    let calls = 0;
+    let inFlight = 0;
+    let max = 0;
+    const { lookupChildren } = createSweepLookup(async () => A, { globalCap: 2,
+        perRegistryCap: 2,
+        rawChildren: async () => {
+            calls++;
+            inFlight++;
+            max = Math.max(max, inFlight);
+            await sleep(10);
+            inFlight--;
+            return [ A ];
+        } });
+    await Promise.all([ "a/x", "a/x", "a/y", "a/z", "a/w" ].map((i) => lookupChildren(i)));
+    assert.equal(calls, 4, "a/x deduped");
+    assert.ok(max <= 2);
+
+    const dead = createSweepLookup(async () => A, { rawChildren: async () => {
+        throw new RegistryLookupError("unavailable", "down");
+    } });
+    await assert.rejects(dead.lookupChildren("dead.example/a"));
+    await assert.rejects(dead.lookupChildren("dead.example/b"), /down/);
+});

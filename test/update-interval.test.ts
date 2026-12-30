@@ -75,10 +75,6 @@ test("per-container update: pull and up -d --no-deps for exactly that one servic
     }
 });
 
-test("per-container update: a stopped service is pulled but not started", () => {
-    assert.deepEqual(buildServiceUpdateCommands(compose, "web", false), [[ "compose", "pull", "web" ]]);
-});
-
 test("runServiceUpdate: success re-checks afterwards, only the one service is ever passed", async () => {
     const ran : string[][] = [];
     let rechecked = 0;
@@ -128,4 +124,51 @@ test("runServiceUpdate: refuses a service name that is not a plain compose servi
         run: async () => 0,
         afterSuccess: async () => {},
     }), /service/i);
+});
+
+test("per-container update: a stopped service is pulled and recreated without starting it", () => {
+    const cmds = buildServiceUpdateCommands(compose, "web", false);
+    assert.deepEqual(cmds, [[ "compose", "pull", "web" ], [ "compose", "up", "--no-start", "--no-deps", "web" ]]);
+    for (const c of cmds) {
+        assert.ok(!c.includes("--remove-orphans"));
+        assert.ok(!c.includes("-d"), "never starts it");
+    }
+});
+
+test("runServiceUpdate: reports what happened (running: recreated, stopped: recreated and still stopped)", async () => {
+    const base = { compose,
+        service: "web",
+        run: async () => 0,
+        afterSuccess: async () => {} };
+    assert.equal(await runServiceUpdate({ ...base,
+        isRunning: async () => true }), "recreated");
+    assert.equal(await runServiceUpdate({ ...base,
+        isRunning: async () => false }), "recreated-stopped");
+});
+
+test("runServiceUpdate: a stopped service gets re-checked afterwards so its badge clears; a failed recreate keeps it", async () => {
+    let rechecked = 0;
+    await runServiceUpdate({ compose,
+        service: "web",
+        isRunning: async () => false,
+        run: async () => 0,
+        afterSuccess: async () => {
+            rechecked++;
+        } });
+    assert.equal(rechecked, 1);
+    await assert.rejects(runServiceUpdate({ compose,
+        service: "web",
+        isRunning: async () => false,
+        run: async (a) => a.includes("--no-start") ? 1 : 0,
+        afterSuccess: async () => {
+            rechecked++;
+        } }), /web/);
+    assert.equal(rechecked, 1, "no re-check after a failure");
+});
+
+test("validateIntervalSeconds only takes a finite integer number", () => {
+    assert.equal(validateIntervalSeconds(600), 600);
+    for (const bad of [[ 600 ], "600", { valueOf: () => 600 }, 600.5, NaN, Infinity, true, null, undefined ]) {
+        assert.throws(() => validateIntervalSeconds(bad), /number/);
+    }
 });

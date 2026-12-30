@@ -490,18 +490,18 @@ const SERVICE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /**
  * The compose commands behind the per-container Update button: pull that service, then recreate
  * only that service. Always `--no-deps` with the one explicit service, never `--remove-orphans`.
- * A service that is not running is pulled but not started.
+ * A service that is not running is pulled and recreated with `up --no-start`, never started.
  */
 export function buildServiceUpdateCommands(compose : (command : string, ...args : string[]) => string[], service : string, running : boolean) : string[][] {
     if (!SERVICE_NAME_RE.test(service)) {
         throw new Error("Invalid service name");
     }
-    const cmds = [ compose("pull", service) ];
-    if (running) {
-        cmds.push(compose("up", "-d", "--no-deps", service));
-    }
-    return cmds;
+    // A stopped service is recreated on the new image but not started: never start what the owner stopped
+    return [ compose("pull", service), running ? compose("up", "-d", "--no-deps", service) : compose("up", "--no-start", "--no-deps", service) ];
 }
+
+/** "recreated": pulled and recreated, running. "recreated-stopped": pulled and recreated, still stopped. */
+export type ServiceUpdateOutcome = "recreated" | "recreated-stopped";
 
 /**
  * Update one service. Stops at the first failing command (exit code != 0), and only calls
@@ -513,16 +513,18 @@ export async function runServiceUpdate(opts : {
     isRunning : () => Promise<boolean>,
     run : (args : string[]) => Promise<number>,
     afterSuccess : () => Promise<void>,
-}) : Promise<void> {
+}) : Promise<ServiceUpdateOutcome> {
     if (!SERVICE_NAME_RE.test(opts.service)) {
         throw new Error("Invalid service name");
     }
-    const commands = buildServiceUpdateCommands(opts.compose, opts.service, await opts.isRunning());
+    const running = await opts.isRunning();
+    const commands = buildServiceUpdateCommands(opts.compose, opts.service, running);
     for (const args of commands) {
         const code = await opts.run(args);
         if (code !== 0) {
-            throw new Error(`Failed to update service ${opts.service}, please check the terminal output for more information.`);
+            throw new Error(`Failed to update service ${opts.service} (${args.includes("pull") ? "pull" : "recreate"} failed). The container was not changed and its update badge stays, please check the terminal output for more information.`);
         }
     }
     await opts.afterSuccess();
+    return running ? "recreated" : "recreated-stopped";
 }

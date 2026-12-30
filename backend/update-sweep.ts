@@ -7,7 +7,7 @@
  * kept, and a dead registry cost a full timeout per image.
  */
 import { RegistryLookupError, parseImageRef } from "./registry-digest";
-import type { RemoteDigestFn, StackUpdateResult } from "./update-check-logic";
+import type { RemoteChildrenFn, RemoteDigestFn, StackUpdateResult } from "./update-check-logic";
 
 /** Run `fn` over `items` with at most `limit` in flight. Results keep the input order. */
 export async function mapLimit<T, R>(items : T[], limit : number, fn : (item : T, index : number) => Promise<R>) : Promise<R[]> {
@@ -67,6 +67,8 @@ export function createLimiter(globalCap : number, perKeyCap : number = globalCap
 export interface SweepLookupOptions {
     globalCap? : number;
     perRegistryCap? : number;
+    /** Index children lookup (multi-arch mismatch check); shares the caps, the dedupe and the dead-registry fail-fast */
+    rawChildren? : RemoteChildrenFn;
 }
 
 export function registryOf(image : string) : string {
@@ -87,33 +89,47 @@ export function createSweepLookup(raw : RemoteDigestFn, opts : SweepLookupOption
     const dead = new Map<string, RegistryLookupError>();
     const stats = { calls: 0 };
 
+    // One guarded call: shared limiter, dead-registry fail-fast
+    const guarded = <T>(image : string, fn : () => Promise<T>) : Promise<T> => limiter.run(registryOf(image), async () => {
+        const down = dead.get(registryOf(image));
+        if (down) {
+            throw down;
+        }
+        stats.calls++;
+        try {
+            return await fn();
+        } catch (e) {
+            if (e instanceof RegistryLookupError && (e.kind === "unavailable" || e.kind === "timeout")) {
+                dead.set(registryOf(image), e);
+            }
+            throw e;
+        }
+    });
+    const childCache = new Map<string, Promise<string[]>>();
+    const lookupChildren : RemoteChildrenFn = (image) => {
+        const hit = childCache.get(image);
+        if (hit) {
+            return hit;
+        }
+        const p = guarded(image, () => (opts.rawChildren ? opts.rawChildren(image) : Promise.resolve([] as string[])));
+        childCache.set(image, p);
+        p.catch(() => undefined);
+        return p;
+    };
+
     const lookup : RemoteDigestFn = (image) => {
         const hit = cache.get(image);
         if (hit) {
             return hit;
         }
-        const registry = registryOf(image);
-        const p = limiter.run(registry, async () => {
-            const down = dead.get(registry);
-            if (down) {
-                throw down;
-            }
-            stats.calls++;
-            try {
-                return await raw(image);
-            } catch (e) {
-                if (e instanceof RegistryLookupError && (e.kind === "unavailable" || e.kind === "timeout")) {
-                    dead.set(registry, e);
-                }
-                throw e;
-            }
-        });
+        const p = guarded(image, () => raw(image));
         cache.set(image, p);
         // A rejected shared promise must not become an unhandled rejection when nobody awaits it yet
         p.catch(() => undefined);
         return p;
     };
     return { lookup,
+        lookupChildren,
         stats };
 }
 
@@ -161,6 +177,11 @@ export async function refreshStacks(
         try {
             const r = await checkOne(name);
             if (r) {
+                // Never replace a newer result with an older one (two re-checks of the same stack can finish out of order)
+                const old = store.get(name);
+                if (old && old.checkedAt > r.checkedAt) {
+                    return;
+                }
                 store.set(name, r);
             } else {
                 store.delete(name);

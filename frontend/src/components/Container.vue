@@ -52,17 +52,23 @@
                         <font-awesome-icon icon="stop" class="me-1" />
                         {{ $t("stopStack") }}
                     </button>
-                    <button
+                    <!-- The hint sits on a wrapper: a disabled button has pointer-events: none, so a title on it would never show -->
+                    <span
                         v-if="badge.kind === 'update'"
-                        class="btn btn-normal"
-                        :disabled="processing || gitBuilt"
+                        class="update-wrap"
                         :title="gitBuilt ? $t('updateContainerGitHint') : $t('updateContainerHint')"
-                        data-testid="update-container"
-                        @click="updateService"
+                        data-testid="update-container-wrap"
                     >
-                        <font-awesome-icon icon="arrow-up" class="me-1" />
-                        {{ $t("updateShort") }}
-                    </button>
+                        <button
+                            class="btn btn-normal"
+                            :disabled="processing || gitBuilt"
+                            data-testid="update-container"
+                            @click="updateService"
+                        >
+                            <font-awesome-icon icon="arrow-up" class="me-1" />
+                            {{ $t("updateShort") }}
+                        </button>
+                    </span>
                     <button
                         v-if="autoUpdateEnabled"
                         class="btn btn-normal auto-toggle"
@@ -520,6 +526,10 @@ export default defineComponent({
 
         .btn-group {
             max-width: 100%;
+        }
+
+        .update-wrap {
+            display: inline-flex;
         }
 
         .btn {
