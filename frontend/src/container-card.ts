@@ -21,8 +21,11 @@ export function splitImage(image : string) : { name : string, tag : string } {
     if (at >= 0) {
         const digest = ref.slice(at + 1);
         const short = digest.includes(":") ? digest.split(":")[0] + ":" + digest.split(":")[1].slice(0, 12) : digest.slice(0, 12);
-        return { name: ref.slice(0, at).replace(/:[^/:]*$/, ""),
-            tag: short };
+        const before = ref.slice(0, at);
+        const colon = before.lastIndexOf(":");
+        const hasTag = colon > before.lastIndexOf("/");
+        return { name: hasTag ? before.slice(0, colon) : before,
+            tag: hasTag ? `${before.slice(colon + 1)}@${short}` : short };
     }
     const colon = ref.lastIndexOf(":");
     if (colon > ref.lastIndexOf("/")) {

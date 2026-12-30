@@ -8,7 +8,7 @@ import { Stack } from "./stack";
 import { fetchRemoteDigest, fetchIndexChildren, TokenCache } from "./registry-digest";
 import { createLimiter, createSweepLookup, refreshStacks, sweepStacks } from "./update-sweep";
 import { intervalFromSettings, isCheckDue } from "../common/update-interval";
-import { AutoUpdateRecord } from "./auto-update";
+import { AutoUpdateRecord, boundAutoLast, logAutoRecord } from "./auto-update";
 import { SKIPPED } from "./update-check-logic";
 import {
     AutoUpdateFlags, attachGitBehind, buildStackResult, checkContainers, checkGitRepo, emptyFlags, ExecFn, GitUpdate,
@@ -124,7 +124,8 @@ export class UpdateChecker {
         }, "updateCheck");
     }
 
-    protected async persistAutoLast() {
+    protected async persistAutoLast(existing : Set<string>) {
+        this.autoLast = boundAutoLast(this.autoLast, existing);
         await Settings.set("autoUpdateLast", Object.fromEntries(this.autoLast), "autoUpdate");
     }
 
@@ -224,7 +225,7 @@ export class UpdateChecker {
 
             // Log which stacks auto update looked at, so "nothing happened" is explainable from the log
             const applied = await this.autoUpdate(stackList);
-            await this.persistAutoLast();
+            await this.persistAutoLast(new Set(stackList.keys()));
             // Whatever auto update changed is re-checked right away, so its badges clear
             if (applied.length > 0) {
                 await this.recheckStacks(applied);
@@ -316,6 +317,9 @@ export class UpdateChecker {
             },
             (name, e) => log.error("auto-update", `Failed to update stack ${name}: ${e instanceof Error ? e.message : e}`),
             (name, record) => {
+                if (record.kind === "skipped") {
+                    logAutoRecord(log, name, record);
+                }
                 this.autoLast.set(name, record);
             },
         );

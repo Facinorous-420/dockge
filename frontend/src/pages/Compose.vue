@@ -1032,7 +1032,8 @@ export default {
     margin-top: -0.5rem;
 
     &.is-failed {
-        color: var(--bs-danger, #dc3545);
+        // .form-text sets its colour with !important, so this must too
+        color: var(--destructive) !important;
     }
 }
 

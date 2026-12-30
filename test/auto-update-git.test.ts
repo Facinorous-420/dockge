@@ -253,3 +253,119 @@ test("applyAutoUpdates: a partly flagged stack records why it was skipped", asyn
     assert.equal(records[0].kind, "skipped");
     assert.match(records[0].message, /git/i);
 });
+
+// ---- round 5 fixes ----
+
+import { readFileSync } from "node:fs";
+import { boundAutoLast, AUTO_LAST_MAX_ENTRIES, AUTO_LAST_MAX_MESSAGE, logAutoRecord } from "../backend/auto-update";
+import { buildAutoUpdateCommands } from "../backend/update-check-logic";
+
+test("runner: a timeout from the git/compose runner becomes a short failed reason", async () => {
+    const f = fakeRun({ "pull --ff-only": new Error("git pull timed out after 2 min") });
+    await assert.rejects(runStackAutoUpdate({ compose: composeFn,
+        run: f.run,
+        stackDir: "/stk",
+        plan: { services: [],
+            buildServices: [ "app" ] },
+        serviceRepos: new Map([[ "app", "app" ]]) }), /git pull failed \(app\): git pull timed out after 2 min/);
+    assert.ok(!text(f.calls).some((c) => c.includes(" build ")));
+});
+
+test("runner: a stopped git-built service is rebuilt, not recreated, and reported honestly", async () => {
+    const f = fakeRun({ " ps ": JSON.stringify({ Service: "app",
+        State: "exited" }) + "\n" });
+    const msg = await runStackAutoUpdate({ compose: composeFn,
+        run: f.run,
+        stackDir: "/stk",
+        plan: { services: [],
+            buildServices: [ "app" ] },
+        serviceRepos: new Map([[ "app", "app" ]]) });
+    const t = text(f.calls);
+    assert.ok(t.includes("docker compose -p s build app"));
+    assert.ok(!t.some((c) => c.includes(" up ")));
+    assert.match(msg, /rebuilt, container is stopped; start it to use the new build/);
+    assert.ok(!/\bup\b/.test(msg.replace(/start it/, "")), msg);
+});
+
+test("buildAutoUpdateCommands rejects a service name that is not a plain compose service name", () => {
+    for (const bad of [ "--remove-orphans", "app;rm", "a b", "", "-x", "$(id)" ]) {
+        assert.throws(() => buildAutoUpdateCommands(composeFn, { services: [ bad ],
+            buildServices: [],
+            running: new Set([ bad ]) }), /Invalid service name/, bad);
+        assert.throws(() => buildAutoUpdateCommands(composeFn, { services: [],
+            buildServices: [ bad ],
+            running: new Set() }), /Invalid service name/, bad);
+    }
+    assert.equal(buildAutoUpdateCommands(composeFn, { services: [ "web_1.x-y" ],
+        buildServices: [],
+        running: new Set([ "web_1.x-y" ]) }).length, 2);
+});
+
+test("applyAutoUpdates: stored messages are capped in length", async () => {
+    const records : AutoUpdateRecord[] = [];
+    const flags = both("app");
+    await applyAutoUpdates([ gitResult([ "app" ]) ], async () => true, async () => flags, async () => {
+        throw new Error("x".repeat(5000));
+    }, undefined, (_s, rec) => records.push(rec));
+    assert.equal(records[0].kind, "failed");
+    assert.ok(records[0].message.length <= AUTO_LAST_MAX_MESSAGE);
+    const skipped : AutoUpdateRecord[] = [];
+    const bigFlags = withFlag(emptyFlags(), "git", "s", null, true);
+    const many = Array.from({ length: 200 }, (_, i) => "svc" + i);
+    await applyAutoUpdates([ gitResult(many) ], async () => true, async () => bigFlags, async () => "ok", undefined, (_s, rec) => skipped.push(rec));
+    assert.ok(skipped.length > 0 && skipped.every((r) => r.message.length <= AUTO_LAST_MAX_MESSAGE));
+});
+
+test("boundAutoLast: prunes vanished stacks, caps entries (newest kept), clamps messages", () => {
+    const m = new Map<string, AutoUpdateRecord>();
+    for (let i = 0; i < AUTO_LAST_MAX_ENTRIES + 20; i++) {
+        m.set("st" + i, { kind: "updated",
+            at: i,
+            message: "m".repeat(5000) });
+    }
+    m.set("gone", { kind: "failed",
+        at: 1e12,
+        message: "x" });
+    const exists = new Set([ ...m.keys() ].filter((k) => k !== "gone"));
+    const out = boundAutoLast(m, exists);
+    assert.equal(out.size, AUTO_LAST_MAX_ENTRIES);
+    assert.ok(!out.has("gone"));
+    assert.ok(out.has("st" + (AUTO_LAST_MAX_ENTRIES + 19)));
+    assert.ok(!out.has("st0"));
+    assert.ok([ ...out.values() ].every((r) => r.message.length <= AUTO_LAST_MAX_MESSAGE));
+});
+
+test("logAutoRecord: skipped and failed reasons reach the log, updated is logged too", () => {
+    const lines : string[] = [];
+    const log = { info: (_m : string, t : string) => lines.push("info " + t),
+        warn: (_m : string, t : string) => lines.push("warn " + t) };
+    logAutoRecord(log, "s", { kind: "skipped",
+        at: 1,
+        message: "flag is off" });
+    logAutoRecord(log, "s", { kind: "failed",
+        at: 1,
+        message: "boom" });
+    assert.ok(lines.some((l) => l.includes("Skipped stack s") && l.includes("flag is off")));
+    assert.ok(lines.some((l) => l.includes("boom")));
+});
+
+test("the failed status line is red: the rule beats .form-text !important and uses the destructive token", () => {
+    const vue = readFileSync(new URL("../frontend/src/pages/Compose.vue", import.meta.url), "utf-8");
+    const m = vue.match(/\.is-failed\s*\{([^}]*)\}/);
+    assert.ok(m, "is-failed rule exists");
+    assert.match(m[1], /color:\s*var\(--destructive\)\s*!important/);
+});
+
+test("README and the git hint describe the three switches and the refusal reasons", () => {
+    const readme = readFileSync(new URL("../README.md", import.meta.url), "utf-8");
+    const en = JSON.parse(readFileSync(new URL("../frontend/src/lang/en.json", import.meta.url), "utf-8"));
+    assert.match(readme, /three switches/i);
+    for (const re of [ /uncommitted changes/, /detached HEAD/, /no upstream/, /diverged/, /Auto update failed: <reason>/, /Auto updated 14:02/ ]) {
+        assert.match(readme, re);
+    }
+    assert.ok(!/both.*must be on for a container/.test(readme), "old two switch wording gone");
+    assert.ok(!/Auto \(git\)\*\* toggle on get `git pull/.test(readme), "old git rule gone");
+    assert.match(en.autoUpdateGitHint, /service/i);
+    assert.match(en.autoUpdateGitHint, /own/i);
+    assert.match(en.autoUpdateGitHint, /uncommitted|detached|diverged/);
+});

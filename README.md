@@ -65,10 +65,13 @@ Badges always show, whatever the auto update settings are:
 
 #### Auto update
 
-Off by default. It takes two switches, and **both** must be on for a container to be updated:
+Off by default. An image service needs **two** switches, and a service built from a git repo needs **three**. All of them must be on:
 
 1. The global **Auto update** switch in **Settings > Updates**.
-2. The container's own **Auto: On/Off** toggle on its stack page. Git stacks also get an **Auto (git): On/Off** toggle for the whole stack.
+2. The container's own **Auto: On/Off** toggle on its stack page.
+3. For a service built from a git repo only: the stack's **Auto (git): On/Off** toggle (it appears on git stacks, next to the per-container toggles).
+
+The **Auto (git)** toggle alone never rebuilds anything: it only allows the repo to be pulled for the services that also have their own toggle on. A git-built service with its own toggle on but **Auto (git)** off is skipped, and the stack page says why.
 
 The toggles on the stack page only appear while the global switch is on. **Enable all** and **Disable all** in Settings > Updates set every container and git toggle at once (they also only appear while the global switch is on, and Enable all asks you to confirm). Turning the global switch off keeps your toggles but stops all updates; Disable all clears them.
 
@@ -84,12 +87,17 @@ The toggles on the stack page only appear while the global switch is on. **Enabl
 
 What it does after a check finds an update:
 
-- Only containers whose own toggle is on are touched. Other containers in the stack, and the services they depend on, are left alone: it runs `docker compose pull <service>` and then `docker compose up -d --no-deps <service>` for the flagged services only, never a bare `up` and never `--remove-orphans`.
-- Only services that are running are redeployed. A service you stopped stays stopped.
-- A locally built image is never pulled. Git stacks with the **Auto (git)** toggle on get `git pull --ff-only`, then the services built from the repo are rebuilt (this needs the `docker buildx` plugin) and recreated. Without that toggle a git stack is never pulled or rebuilt.
+- Only containers whose own toggle is on are touched. Other containers in the stack, and the services they depend on, are left alone: for an image service it runs `docker compose pull <service>` and then `docker compose up -d --no-deps <service>`, never a bare `up` and never `--remove-orphans`.
+- Only services that are running are redeployed. A service you stopped stays stopped. A stopped git-built service is still rebuilt, and the result says so ("rebuilt, container is stopped; start it to use the new build").
+- A locally built image is never pulled. For a git-built service (global switch, the stack's **Auto (git)** toggle and the service's own toggle all on) Dockge runs `git pull --ff-only` in its repo, then `docker compose build <service>` and `docker compose up -d --no-deps <service>` for the flagged services only (this needs the `docker buildx` plugin). Without all three switches a git stack is never pulled or rebuilt.
+- Auto update of a git stack **refuses to run** (nothing is pulled or rebuilt) when the repo has uncommitted changes to tracked files, is on a detached HEAD, has no upstream branch, or has diverged from its upstream (it only fast-forwards). The reason is shown on the stack page.
+- The stack page shows the last result under the stack header: "Auto updated 14:02", "Auto update skipped: <reason>" or, in red, "Auto update failed: <reason>". At most the last 200 stacks are remembered, and the message is shortened to 400 characters.
+- Every command has a hard time limit: git 2 minutes, `compose pull` and `up` 10 minutes, `compose build` 30 minutes. A command that hangs (for example a git server waiting for credentials) is stopped, along with everything it started, and the stack shows "Auto update failed: git pull timed out after 2 min". Git never prompts for a password or key.
 - If the lookup failed or is unknown, nothing is redeployed.
 - If the stack is busy with an action started from the UI, the stack is skipped until the next check.
-- Every auto update is written to the Dockge log under `auto-update` (for example with `docker logs` on the Dockge container), with the stack and services, and whether it succeeded or failed.
+- Every auto update, skip and failure is written to the Dockge log under `auto-update` (for example with `docker logs` on the Dockge container), with the stack, the services and the reason.
+
+Known limits: a git repo shared by several stacks shows its "behind" badge on each of them; a build context that is a symlink out of the stack folder is built as is; and git hooks in the repo run during `git pull`. Only enable auto update for repos you trust.
 
 #### Try it safely
 

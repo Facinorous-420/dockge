@@ -105,3 +105,12 @@ test("every card shows the same buttons for 1, 2 and many containers", () => {
         autoUpdateEnabled: true }, 1);
     assert.deepEqual([ stopped.start, stopped.restart, stopped.stop, stopped.bash ], [ true, false, false, false ]);
 });
+
+test("tag and digest together keep the tag: nginx:1.27@sha256:aaaaaaaaaaaa", () => {
+    const d = splitImage("nginx:1.27@sha256:" + "a".repeat(64));
+    assert.equal(d.name, "nginx");
+    assert.equal(d.tag, "1.27@sha256:aaaaaaaaaaaa");
+    const r = splitImage("localhost:5000/app:v1@sha256:" + "b".repeat(64));
+    assert.equal(r.name, "localhost:5000/app");
+    assert.equal(r.tag, "v1@sha256:bbbbbbbbbbbb");
+});

@@ -392,6 +392,11 @@ export function buildAutoUpdateCommands(
     compose : (command : string, ...args : string[]) => string[],
     opts : { services : string[], buildServices : string[], running : Set<string> },
 ) : string[][] {
+    for (const s of [ ...opts.services, ...opts.buildServices ]) {
+        if (!SERVICE_NAME_RE.test(s)) {
+            throw new Error("Invalid service name");
+        }
+    }
     const buildServices = [ ...new Set(opts.buildServices) ];
     const pullServices = [ ...new Set(opts.services) ].filter((s) => !buildServices.includes(s));
     const cmds : string[][] = [];
@@ -484,6 +489,24 @@ export function explainNoPlan(flags : AutoUpdateFlags, result : StackUpdateResul
     return reasons.length > 0 ? reasons.join("; ") : null;
 }
 
+/** Bounds for the stored "last auto update" records (they live in the settings table). */
+export const AUTO_LAST_MAX_ENTRIES = 200;
+export const AUTO_LAST_MAX_MESSAGE = 400;
+
+export function clampAutoMessage(message : string) : string {
+    const m = message.replace(/\s+/g, " ").trim();
+    return m.length > AUTO_LAST_MAX_MESSAGE ? m.slice(0, AUTO_LAST_MAX_MESSAGE - 3) + "..." : m;
+}
+
+/** Drop records of stacks that no longer exist, keep the newest AUTO_LAST_MAX_ENTRIES, clamp every message. */
+export function boundAutoLast<T extends { at : number, message : string }>(last : Map<string, T>, existing : Set<string>) : Map<string, T> {
+    const kept = [ ...last.entries() ].filter(([ name ]) => existing.has(name))
+        .sort((a, b) => b[1].at - a[1].at)
+        .slice(0, AUTO_LAST_MAX_ENTRIES);
+    return new Map(kept.map(([ name, rec ]) => [ name, { ...rec,
+        message: clampAutoMessage(rec.message) }]));
+}
+
 /** `apply` returns this when it did nothing because another action holds the stack */
 export const SKIPPED = "__skipped__";
 
@@ -497,9 +520,11 @@ export async function applyAutoUpdates(
     readFlags : () => Promise<AutoUpdateFlags>,
     apply : (stack : string, services : string[], pullGit : boolean, buildServices : string[]) => Promise<string | void>,
     onError? : (stack : string, e : unknown) => void,
-    onResult? : (stack : string, record : { kind : "updated" | "failed" | "skipped", at : number, message : string }) => void,
+    rawOnResult? : (stack : string, record : { kind : "updated" | "failed" | "skipped", at : number, message : string }) => void,
 ) : Promise<string[]> {
     const applied : string[] = [];
+    const onResult = rawOnResult && ((stack : string, record : { kind : "updated" | "failed" | "skipped", at : number, message : string }) => rawOnResult(stack, { ...record,
+        message: clampAutoMessage(record.message) }));
     for (const result of results) {
         const globalOn = await readGlobalOn();
         if (globalOn !== true) {

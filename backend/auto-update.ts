@@ -4,7 +4,7 @@
  */
 import { spawn } from "child_process";
 import path from "path";
-import { buildAutoUpdateCommands, parseRunningServices } from "./update-check-logic";
+import { AUTO_LAST_MAX_ENTRIES, AUTO_LAST_MAX_MESSAGE, boundAutoLast, buildAutoUpdateCommands, parseRunningServices } from "./update-check-logic";
 
 /** What the last auto update of a stack did. Shown in the Dockge log and on the stack page. */
 export interface AutoUpdateRecord {
@@ -25,17 +25,87 @@ export function scrub(text : string) : string {
     return text.replace(/:\/\/[^@\s/]+@/g, "://***@");
 }
 
+/** Hard limits per command, so a hung git pull or a stuck build can never block the update checker forever. */
+export const GIT_TIMEOUT_MS = 2 * 60 * 1000;
+export const COMPOSE_TIMEOUT_MS = 10 * 60 * 1000;
+export const BUILD_TIMEOUT_MS = 30 * 60 * 1000;
+/** After SIGTERM the process group gets this long before SIGKILL. */
+export const KILL_GRACE_MS = 5000;
+
+/** The limit for one command: git 2 min, compose build 30 min, other compose commands 10 min. */
+export function commandTimeoutMs(cmd : string, args : string[]) : number {
+    if (cmd === "git") {
+        return GIT_TIMEOUT_MS;
+    }
+    return args.includes("build") ? BUILD_TIMEOUT_MS : COMPOSE_TIMEOUT_MS;
+}
+
+const verbOf = (args : string[]) => args.find((a) => !a.startsWith("-") && a !== "safe.directory=*" && a !== "compose") ?? "";
+
+/** Short reason for a command that hit its limit, e.g. "git pull timed out after 2 min". */
+export function describeTimeout(cmd : string, args : string[], ms : number) : string {
+    const min = ms / 60000;
+    const label = Number.isInteger(min) ? String(min) : min.toFixed(1);
+    const unit = ms < 1000 ? `${ms} ms` : ms < 60000 ? `${Math.round(ms / 1000)} s` : `${label} min`;
+    return scrub(`${cmd} ${verbOf(args)} timed out after ${unit}`.replace(/\s+/g, " "));
+}
+
+export interface SpawnOptions {
+    timeoutMs? : number;
+    killGraceMs? : number;
+}
+
 /**
  * Run a command to the end, whatever it prints. The previous runner used promisify-child-process with a
  * 200 KiB buffer, which SIGTERMs the child once stdout + stderr pass that size; a `docker compose build`
  * prints far more. Only the tail of the output is kept (stdout for parsing, stderr for the failure reason).
+ * The child runs in its own process group; at the timeout the whole group gets SIGTERM, then SIGKILL after
+ * a grace period, and the promise rejects whether or not the pipes ever close. Git can never prompt.
  */
-export function spawnCapped(cmd : string, args : string[], cwd? : string) : Promise<string> {
+export function spawnCapped(cmd : string, args : string[], cwd? : string, options : SpawnOptions = {}) : Promise<string> {
+    const timeoutMs = options.timeoutMs ?? commandTimeoutMs(cmd, args);
+    const graceMs = options.killGraceMs ?? KILL_GRACE_MS;
     return new Promise((resolve, reject) => {
         let out = "";
         let err = "";
+        let settled = false;
+        let timedOut = false;
+        const timers : NodeJS.Timeout[] = [];
+        const done = (fn : () => void) => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            timers.forEach(clearTimeout);
+            fn();
+        };
         const child = spawn(cmd, args, { cwd,
+            detached: true,
+            env: { ...process.env,
+                GIT_TERMINAL_PROMPT: "0",
+                GIT_ASKPASS: "true",
+                GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || "ssh -o BatchMode=yes" },
             stdio: [ "ignore", "pipe", "pipe" ] });
+        const killGroup = (signal : NodeJS.Signals) => {
+            try {
+                if (child.pid) {
+                    process.kill(-child.pid, signal);
+                }
+            } catch {
+                // already gone
+            }
+        };
+        timers.push(setTimeout(() => {
+            timedOut = true;
+            killGroup("SIGTERM");
+            timers.push(setTimeout(() => {
+                killGroup("SIGKILL");
+                // Do not wait for pipes a stray grandchild may keep open
+                child.stdout?.destroy();
+                child.stderr?.destroy();
+                done(() => reject(new Error(describeTimeout(cmd, args, timeoutMs))));
+            }, graceMs));
+        }, timeoutMs));
         child.stdout.setEncoding("utf-8");
         child.stderr.setEncoding("utf-8");
         child.stdout.on("data", (d : string) => {
@@ -44,14 +114,20 @@ export function spawnCapped(cmd : string, args : string[], cwd? : string) : Prom
         child.stderr.on("data", (d : string) => {
             err = (err + d).slice(-STDERR_KEEP);
         });
-        child.on("error", (e) => reject(new Error(scrub(`${cmd}: ${e.message}`))));
+        child.on("error", (e) => done(() => reject(new Error(scrub(`${cmd}: ${e.message}`)))));
         child.on("close", (code, signal) => {
+            if (timedOut) {
+                // The leader exited after SIGTERM; make sure nothing in the group survives
+                killGroup("SIGKILL");
+                done(() => reject(new Error(describeTimeout(cmd, args, timeoutMs))));
+                return;
+            }
             if (code === 0) {
-                resolve(out);
+                done(() => resolve(out));
                 return;
             }
             const tail = scrub((err.trim() || out.trim()).split("\n").slice(-4).join(" | ")).slice(-REASON_MAX);
-            reject(new Error(scrub(`${cmd} ${args.find((a) => !a.startsWith("-") && a !== "safe.directory=*") ?? ""} ${signal ? "was killed by " + signal : "exited with code " + code}${tail ? ": " + tail : ""}`.replace(/\s+/g, " "))));
+            done(() => reject(new Error(scrub(`${cmd} ${verbOf(args)} ${signal ? "was killed by " + signal : "exited with code " + code}${tail ? ": " + tail : ""}`.replace(/\s+/g, " ")))));
         });
     });
 }
@@ -116,10 +192,11 @@ export async function runStackAutoUpdate(opts : RunnerOptions) : Promise<string>
     const ps = await run("docker", opts.compose("ps", "--format", "json"), stackDir).catch((e) => {
         throw why("docker compose ps failed", e);
     });
+    const running = parseRunningServices(ps);
     const commands = buildAutoUpdateCommands(opts.compose, {
         services: plan.services,
         buildServices,
-        running: parseRunningServices(ps),
+        running,
     });
     for (const args of commands) {
         await run("docker", args, stackDir).catch((e) => {
@@ -128,5 +205,27 @@ export async function runStackAutoUpdate(opts : RunnerOptions) : Promise<string>
         notes.push(args.find((a) => [ "pull", "build", "up" ].includes(a)) as string);
     }
     const names = [ ...new Set([ ...plan.services, ...buildServices ]) ];
+    for (const s of buildServices.filter((b) => !running.has(b))) {
+        notes.push(`"${s}" rebuilt, container is stopped; start it to use the new build`);
+    }
     return `${names.join(", ")}: ${notes.join(", ") || "nothing to do"}`;
+}
+
+export { AUTO_LAST_MAX_ENTRIES, AUTO_LAST_MAX_MESSAGE, boundAutoLast };
+
+/** Minimal logger shape so the line format can be tested without the Dockge logger. */
+interface LogLike {
+    info : (module : string, text : string) => void;
+    warn : (module : string, text : string) => void;
+}
+
+/** One log line per recorded result: updated and skipped at info, failed at warn. Messages are already scrubbed. */
+export function logAutoRecord(log : LogLike, stack : string, record : AutoUpdateRecord) : void {
+    if (record.kind === "failed") {
+        log.warn("auto-update", `Auto update failed for stack ${stack}: ${record.message}`);
+    } else if (record.kind === "skipped") {
+        log.info("auto-update", `Skipped stack ${stack}: ${record.message}`);
+    } else {
+        log.info("auto-update", `Updated stack ${stack}: ${record.message}`);
+    }
 }
