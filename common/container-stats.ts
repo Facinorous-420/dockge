@@ -178,7 +178,7 @@ export function parseStatsSample(raw : unknown, hostMem : number) : ContainerSta
         preCpuTotal: num(obj(pre.cpu_usage)?.total_usage),
         system: num(cpu.system_cpu_usage),
         preSystem: num(pre.system_cpu_usage),
-        onlineCpus: num(cpu.online_cpus),
+        onlineCpus: num(cpu.online_cpus) ?? percpuCount(cpu),
     });
 
     // Same as the docker CLI: usage minus the inactive file cache (cgroup v1 name, then v2 name)
@@ -236,13 +236,13 @@ export interface StatsView {
 export function statsView(running : boolean, s : ContainerStatsSample | null | undefined) : StatsView {
     const live = running && s ? s : null;
     const cpu = live && isNum(live.cpu) ? live.cpu : null;
-    const cpuText = cpu === null ? DASH : Math.round(cpu) + "%";
+    const cpuText = cpu === null ? DASH : ringText(cpu);
     const memFraction = live && isNum(live.memUsage) && isNum(live.memLimit) && live.memLimit > 0
         ? Math.min(1, live.memUsage / live.memLimit)
         : null;
     return {
         cpuText,
-        cpuLabel: "CPU " + cpuText,
+        cpuLabel: "CPU " + (cpu === null ? DASH : Math.round(cpu) + "%"),
         cpuLevel: cpuLevel(cpu),
         arc: ringArc(cpu),
         mem: formatBytes(live?.memUsage),
@@ -252,4 +252,20 @@ export function statsView(running : boolean, s : ContainerStatsSample | null | u
         tx: formatBytes(live?.netTx),
         rx: formatBytes(live?.netRx),
     };
+}
+
+/** Text inside the 31px ring: "16%" up to 99, then the bare number ("250") and ">999" beyond, so it always fits. */
+export function ringText(cpu : number) : string {
+    const n = Math.round(cpu);
+    if (n < 100) {
+        return n + "%";
+    }
+    return n > 999 ? ">999" : String(n);
+}
+
+/** Older daemons omit online_cpus: use the length of percpu_usage, like the docker CLI. */
+function percpuCount(cpu : Record<string, unknown>) : number | undefined {
+    const usage = obj(cpu.cpu_usage);
+    const list = usage?.percpu_usage;
+    return Array.isArray(list) && list.length > 0 ? list.length : undefined;
 }

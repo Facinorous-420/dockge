@@ -317,6 +317,7 @@ import NetworkInput from "../components/NetworkInput.vue";
 import dotenv from "dotenv";
 import { ref } from "vue";
 import { findContainerStatus, findCheckedAt, stackListBadge } from "../update-ui";
+import { StatsSubscriber } from "../stats-feed";
 
 const template = `
 services:
@@ -398,7 +399,7 @@ export default {
             deleteStackFiles: false,
             newContainerName: "",
             stopServiceStatusTimeout: false,
-            statsLeft: false,
+            statsNow: Date.now(),
 
         };
     },
@@ -409,7 +410,8 @@ export default {
 
         /** Live stats of this stack's containers, by container name */
         containerStats() {
-            return this.$root.containerStatsFeed[this.endpoint + ":" + this.stack.name] ?? {};
+            // Empty (dashes) when nothing arrived lately: after a disconnect, or when the feed stopped
+            return this.$root.containerStatsFeed.get(this.endpoint + ":" + this.stack.name, this.statsNow);
         },
 
         updateCheckedAt() {
@@ -596,14 +598,33 @@ export default {
         }
 
         this.requestServiceStatus();
-        this.subscribeContainerStats();
         this.requestUpdateStatus();
         this.$root.getSocket().on("updateStatusChanged", this.requestUpdateStatus);
-        // A new socket after a reconnect has no subscription on the server
-        this.$root.getSocket().on("connect", this.subscribeContainerStats);
+
+        // Live stats: subscribe once the login is done (not on the raw connect, which races loginByToken),
+        // forget the numbers when the connection drops, and re-evaluate the stale check every few seconds.
+        this.statsSubscriber = new StatsSubscriber({
+            stack: () => (this.isAdd ? null : this.stack.name || null),
+            send: (kind, stack) => {
+                this.$root.emitAgent(this.endpoint, kind === "subscribe" ? "subscribeContainerStats" : "unsubscribeContainerStats", stack, () => {});
+            },
+            onReset: () => this.$root.containerStatsFeed.clear(),
+        });
+        this.statsOnConnect = () => this.statsSubscriber.onConnect();
+        this.statsOnDisconnect = () => this.statsSubscriber.onDisconnect();
+        this.$root.getSocket().on("connect", this.statsOnConnect);
+        this.$root.getSocket().on("disconnect", this.statsOnDisconnect);
+        this.statsUnwatchLogin = this.$watch(() => this.$root.loginSerial, () => this.statsSubscriber.onLoggedIn());
+        this.statsClockTimer = setInterval(() => {
+            this.statsNow = Date.now();
+        }, 5000);
+        this.statsSubscriber.start(this.$root.loggedIn && this.$root.socketIO.connected);
     },
     unmounted() {
-        this.$root.getSocket().off("connect", this.subscribeContainerStats);
+        this.$root.getSocket().off("connect", this.statsOnConnect);
+        this.$root.getSocket().off("disconnect", this.statsOnDisconnect);
+        this.statsUnwatchLogin?.();
+        clearInterval(this.statsClockTimer);
         this.unsubscribeContainerStats();
         clearTimeout(updateStatusTimeout);
         this.$root.getSocket().off("updateStatusChanged", this.requestUpdateStatus);
@@ -669,22 +690,9 @@ export default {
             });
         },
 
-        /** Live CPU / memory / I/O feed: the server polls only while this page is subscribed */
-        subscribeContainerStats() {
-            if (this.isAdd || !this.stack.name || this.statsLeft) {
-                return;
-            }
-            this.$root.emitAgent(this.endpoint, "subscribeContainerStats", this.stack.name, () => {});
-        },
-
+        /** Leave the live stats feed (the server polls only while this page is subscribed) */
         unsubscribeContainerStats() {
-            if (this.statsLeft) {
-                return;
-            }
-            this.statsLeft = true;
-            if (this.stack.name && !this.isAdd) {
-                this.$root.emitAgent(this.endpoint, "unsubscribeContainerStats", this.stack.name, () => {});
-            }
+            this.statsSubscriber?.stop();
         },
 
         exitConfirm(next) {

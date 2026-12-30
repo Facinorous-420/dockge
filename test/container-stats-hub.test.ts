@@ -17,6 +17,7 @@ function makeHub(over : Partial<ConstructorParameters<typeof ContainerStatsHub>[
         fetch: [] as string[] };
     const hub = new ContainerStatsHub({
         intervalMs: 20,
+        emitDebounceMs: 2,
         relistEveryMs: 1000,
         concurrency: 2,
         listRunning: async () => {
@@ -72,9 +73,11 @@ test("two sockets on one stack share one poller; it lives until both leave", asy
 test("disconnect cleanup: unsubscribeAll drops every stack of that socket", () => {
     const { hub } = makeHub();
     hub.subscribe("x", "sock", () => {});
-    hub.subscribe("y", "sock", () => {});
+    hub.subscribe("y", "sock2", () => {});
     assert.equal(hub.activeStackCount(), 2);
     hub.unsubscribeAll("sock");
+    assert.equal(hub.activeStackCount(), 1);
+    hub.unsubscribeAll("sock2");
     assert.equal(hub.activeStackCount(), 0);
 });
 

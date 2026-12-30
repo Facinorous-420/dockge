@@ -226,7 +226,7 @@ test("statsView: no limit means no memory bar; over-100 CPU shows the real numbe
         netTx: 0,
         netRx: 0 });
     assert.equal(v.memFraction, null);
-    assert.equal(v.cpuText, "250%");
+    assert.equal(v.cpuText, "250");
     assert.equal(v.cpuLevel, "danger");
     assert.equal(v.arc.dash, v.arc.circumference);
 });
@@ -248,4 +248,38 @@ test("statsView: stopped container, or no sample yet, shows dashes and no arc", 
         assert.equal(v.tx.value, DASH);
         assert.equal(v.memFraction, null);
     }
+});
+
+test("parseStatsSample: online_cpus missing falls back to the length of percpu_usage (as the docker CLI)", () => {
+    const doc = {
+        cpu_stats: { cpu_usage: { total_usage: 300,
+            percpu_usage: [ 1, 1, 1, 1 ] },
+        system_cpu_usage: 2000 },
+        precpu_stats: { cpu_usage: { total_usage: 100 },
+            system_cpu_usage: 1000 },
+    };
+    // 200 / 1000 * 4 cpus * 100
+    assert.equal(parseStatsSample(doc, 1e12).cpu, 80);
+    // an explicit online_cpus wins
+    const withOnline = { ...doc,
+        cpu_stats: { ...doc.cpu_stats,
+            online_cpus: 2 } };
+    assert.equal(parseStatsSample(withOnline, 1e12).cpu, 40);
+});
+
+test("statsView: the ring label always fits: no percent sign from 100, '>999' beyond, full value in the accessible label", () => {
+    const mk = (cpu : number) => statsView(true, { cpu,
+        memUsage: 1,
+        memLimit: null,
+        blkRead: 0,
+        blkWrite: 0,
+        netRx: 0,
+        netTx: 0 });
+    assert.equal(mk(16).cpuText, "16%");
+    assert.equal(mk(99.4).cpuText, "99%");
+    assert.equal(mk(100).cpuText, "100");
+    assert.equal(mk(250).cpuText, "250");
+    assert.equal(mk(1235).cpuText, ">999");
+    assert.equal(mk(1235).cpuLabel, "CPU 1235%");
+    assert.equal(mk(250).cpuLabel, "CPU 250%");
 });
