@@ -28,9 +28,78 @@ This is a fork of [louislam/dockge](https://github.com/louislam/dockge) (via [Dr
 - Custom app name and icon (Settings > Appearance), shown in the header, browser tab and favicon, including on the login page (originally by: @senpaiSubby)
 - Optional deletion of stack files: deleting a stack only stops and removes its containers unless "Also delete all stack files" is ticked (originally by: @husa)
 - Settings > About shows the git commit the image was built from next to the version
+- Update checker with badges, and opt-in auto update for the containers you choose (see [Update checker and auto update](#update-checker-and-auto-update))
 - Docker Compose pinned to v2 and plain progress output, so the progress terminal no longer freezes or floods
 - Docker image published to GitHub Container Registry by GitHub Actions
 - Database migration that adds the agent name column to databases created before agent friendly names existed
+
+### Update checker and auto update
+
+The update checker tells you when a stack has something newer to run. Auto update (optional, off by default) can then apply it for the containers you pick. The checker is read-only: it never changes a container. Both are added in this fork and are not in upstream Dockge.
+
+#### Update checker
+
+- **How often:** every 6 hours by default. Change it in **Settings > Updates** ("Check for updates every (hours)", 1 to 720; anything invalid falls back to 6). The setting is re-read every minute, so no restart is needed. Results are stored and survive a restart.
+- **Check now:** the button in **Settings > Updates** runs a check straight away and shows when the last one finished.
+- **Images:** for each container, Dockge compares the digest of the image it is running with the digest the registry currently serves for the same tag. It asks the registry directly over HTTPS (anonymous pull token, then a manifest request), so `docker buildx` is not needed. This works with registries that follow the Docker Registry v2 API and allow anonymous pulls, such as Docker Hub, `ghcr.io`, `lscr.io` and `quay.io`. A request times out after 15 seconds.
+- **What is not reported as an update:**
+	- Rate limited (for example anonymous Docker Hub pulls), timeout, registry down, or a private image that needs a login: shown as "Update check unavailable" with the reason, and tried again at the next check. It is never treated as an update. Dockge does not use registry credentials yet, so private images stay in this state.
+	- Image or tag not found, or an unexpected answer: shown as "Update check failed" with the reason.
+	- Images built locally (no registry digest): shown as "Local build".
+	- Images pinned by digest (`image: name@sha256:...`): skipped, since they cannot move.
+- **Git stacks:** if a service builds from a git repo inside the stack folder, Dockge runs `git fetch` and counts how many commits the repo is behind its upstream. The services built from a repo that is behind are marked as having an update, but their own status stays "Local build".
+- Only stacks in your stacks folder are checked, on this Dockge instance. Stacks on remote agents are checked by their own instance.
+
+#### Where updates show
+
+Badges always show, whatever the auto update settings are:
+
+- **Stack list:** a small "Update" pill to the left of the active / inactive / exited pill. Hover for what is new.
+- **Stack page:** an "Update available" badge next to the stack name.
+- **Container card:** an "Update available" badge on each container that has a newer image, or that is built from a git repo that is behind.
+
+<picture>
+	<source media="(prefers-color-scheme: dark)" srcset="docs/images/update-list-dark.png">
+	<img src="docs/images/update-list-light.png" width="320" alt="Stack list with Update badges to the left of the status badges">
+</picture>
+
+#### Auto update
+
+Off by default. It takes two switches, and **both** must be on for a container to be updated:
+
+1. The global **Auto update** switch in **Settings > Updates**.
+2. The container's own **Auto: On/Off** toggle on its stack page. Git stacks also get an **Auto (git): On/Off** toggle for the whole stack.
+
+The toggles on the stack page only appear while the global switch is on. **Enable all** and **Disable all** in Settings > Updates set every container and git toggle at once (they also only appear while the global switch is on, and Enable all asks you to confirm). Turning the global switch off keeps your toggles but stops all updates; Disable all clears them.
+
+<picture>
+	<source media="(prefers-color-scheme: dark)" srcset="docs/images/update-settings-dark.png">
+	<img src="docs/images/update-settings-light.png" width="720" alt="Settings > Updates with the Auto update switch, Enable all and Disable all">
+</picture>
+
+<picture>
+	<source media="(prefers-color-scheme: dark)" srcset="docs/images/update-stack-dark.png">
+	<img src="docs/images/update-stack-light.png" width="720" alt="Stack page with per-container Update available badges and Auto toggles">
+</picture>
+
+What it does after a check finds an update:
+
+- Only containers whose own toggle is on are touched. Other containers in the stack, and the services they depend on, are left alone: it runs `docker compose pull <service>` and then `docker compose up -d --no-deps <service>` for the flagged services only, never a bare `up` and never `--remove-orphans`.
+- Only services that are running are redeployed. A service you stopped stays stopped.
+- A locally built image is never pulled. Git stacks with the **Auto (git)** toggle on get `git pull --ff-only`, then the services built from the repo are rebuilt (this needs the `docker buildx` plugin) and recreated. Without that toggle a git stack is never pulled or rebuilt.
+- If the lookup failed or is unknown, nothing is redeployed.
+- If the stack is busy with an action started from the UI, the stack is skipped until the next check.
+- Every auto update is written to the Dockge log under `auto-update` (for example with `docker logs` on the Dockge container), with the stack and services, and whether it succeeded or failed.
+
+#### Try it safely
+
+1. Leave the global switch off and look at the badges for a few checks. Use **Check now** to see them straight away.
+2. Turn the global **Auto update** switch on. Nothing happens yet: all toggles start off.
+3. Pick one low-stakes container (something you can lose for a minute and that is easy to roll back), and turn on its **Auto** toggle on the stack page.
+4. Watch the Dockge log after the next check, or after **Check now**, and confirm that only that container was updated.
+5. Add more containers one at a time. Use **Enable all** only when you really want everything updated unattended.
+
+The screenshots above come from the real frontend components rendered with made-up demo data (no live Dockge), so the stack names are fictional.
 
 ### From the Dracrius fork
 
