@@ -20,6 +20,7 @@ import jwt from "jsonwebtoken";
 import { Settings } from "../settings";
 import fs, { promises as fsAsync } from "fs";
 import path from "path";
+import { normalizeIntervalHours } from "../update-check-logic";
 
 export class MainSocketHandler extends SocketHandler {
     create(socket : DockgeSocket, server : DockgeServer) {
@@ -305,6 +306,14 @@ export class MainSocketHandler extends SocketHandler {
                     }
                 }
 
+                // Update checker: validate the global toggle and the interval (hours)
+                if (data.autoUpdate !== undefined) {
+                    data.autoUpdate = data.autoUpdate === true;
+                }
+                if (data.updateCheckIntervalHours !== undefined) {
+                    data.updateCheckIntervalHours = normalizeIntervalHours(data.updateCheckIntervalHours);
+                }
+
                 await Settings.setSettings("general", data);
 
                 callback({
@@ -321,6 +330,58 @@ export class MainSocketHandler extends SocketHandler {
                         msg: e.message,
                     });
                 }
+            }
+        });
+
+        // Update checker: current results + auto-update flags
+        socket.on("getUpdateStatus", async (callback) => {
+            try {
+                checkLogin(socket);
+                callback({
+                    ok: true,
+                    data: {
+                        lastCheck: server.updateChecker.lastCheck,
+                        checking: server.updateChecker.checking,
+                        results: [ ...server.updateChecker.results.values() ],
+                        flags: await server.updateChecker.getFlags(),
+                    },
+                });
+            } catch (e) {
+                callbackError(e, callback);
+            }
+        });
+
+        // Manual "check now": returns immediately, the stack list is pushed when done
+        socket.on("checkUpdatesNow", async (callback) => {
+            try {
+                checkLogin(socket);
+                server.updateChecker.checkNow().catch((e) => log.error("update-checker", e));
+                callback({
+                    ok: true,
+                    msg: "Checking for updates...",
+                });
+            } catch (e) {
+                callbackError(e, callback);
+            }
+        });
+
+        socket.on("setAutoUpdateFlag", async (kind : unknown, stack : unknown, service : unknown, enabled : unknown, callback) => {
+            try {
+                checkLogin(socket);
+                if (kind !== "container" && kind !== "git") {
+                    throw new ValidationError("Invalid kind");
+                }
+                if (typeof stack !== "string" || (kind === "container" && typeof service !== "string")) {
+                    throw new ValidationError("Invalid stack or service");
+                }
+                await server.updateChecker.setFlag(kind, stack, typeof service === "string" ? service : null, enabled === true);
+                log.info("auto-update", `Auto update for ${kind} ${stack}${service ? "/" + service : ""} set to ${enabled === true}`);
+                callback({
+                    ok: true,
+                    msg: "Saved",
+                });
+            } catch (e) {
+                callbackError(e, callback);
             }
         });
 

@@ -19,6 +19,7 @@ import {
 import { InteractiveTerminal, Terminal } from "./terminal";
 import childProcessAsync from "promisify-child-process";
 import { Settings } from "./settings";
+import { buildAutoUpdateCommands, describeUpdates, parseRunningServices, StackUpdateResult } from "./update-check-logic";
 
 export interface DeleteOptions {
     deleteStackFiles: boolean
@@ -37,6 +38,9 @@ export class Stack {
     protected combinedTerminal? : Terminal;
 
     protected static managedStackList: Map<string, Stack> = new Map();
+
+    /** Set by the update checker: latest update-check result of a stack */
+    static updateInfoProvider? : (name : string) => StackUpdateResult | undefined;
 
     constructor(server : DockgeServer, name : string, composeYAML? : string, composeENV? : string, skipFSOperations = false) {
         this.name = name;
@@ -91,6 +95,8 @@ export class Stack {
             isManagedByDockge: this.isManagedByDockge,
             composeFileName: this._composeFileName,
             endpoint,
+            updateAvailable: Stack.updateInfoProvider?.(this.name)?.updateAvailable === true,
+            updateInfo: describeUpdates(Stack.updateInfoProvider?.(this.name)),
         };
     }
 
@@ -505,21 +511,29 @@ export class Stack {
      * Returns the repo root paths relative to the stack folder ("." for the stack folder itself).
      */
     async getGitBuildRepos() : Promise<string[]> {
+        return [ ...new Set((await this.getGitBuildServiceRepos()).values()) ];
+    }
+
+    /**
+     * Map of service name -> git repo root (relative to the stack folder) for services built
+     * from a local git build context. Same rules as getGitBuildRepos().
+     */
+    async getGitBuildServiceRepos() : Promise<Map<string, string>> {
         if (!this.isManagedByDockge) {
-            return [];
+            return new Map();
         }
 
         let services : Record<string, unknown>;
         try {
             services = yaml.parse(this.composeYAML)?.services ?? {};
         } catch (e) {
-            return [];
+            return new Map();
         }
 
         const stackDir = path.resolve(this.fullPath);
-        const repoSet = new Set<string>();
+        const repoSet = new Map<string, string>();
 
-        for (const service of Object.values(services)) {
+        for (const [ serviceName, service ] of Object.entries(services)) {
             const build = (service as { build?: unknown })?.build;
             let context : unknown;
             if (typeof build === "string") {
@@ -544,7 +558,7 @@ export class Stack {
             let dir = contextDir;
             while (true) {
                 if (await fileExists(path.join(dir, ".git"))) {
-                    repoSet.add(path.relative(stackDir, dir) || ".");
+                    repoSet.set(serviceName, path.relative(stackDir, dir) || ".");
                     break;
                 }
                 if (dir === stackDir) {
@@ -554,7 +568,7 @@ export class Stack {
             }
         }
 
-        return [ ...repoSet ];
+        return repoSet;
     }
 
     /**
@@ -643,6 +657,71 @@ export class Stack {
             throw new Error("Failed to restart, please check the terminal output for more information.");
         }
         return exitCode;
+    }
+
+    /**
+     * Headless update used by auto-update (no terminal / socket).
+     * Touches only the flagged `services` and, when `pullGit`, the services built from the
+     * pulled git repos. Never runs a bare `up`, never uses --remove-orphans, and uses
+     * --no-deps so depends_on services are not started or recreated. Services that are not
+     * running (stopped on purpose) are not restarted.
+     */
+    async autoUpdate(services : string[], pullGit : boolean) {
+        // Cheap guard: a UI-started action (deploy, update, ...) holds this terminal name
+        if (Terminal.getTerminal(getComposeTerminalName("", this.name))) {
+            log.info("auto-update", `Skipping stack ${this.name}: another action is running on it`);
+            return;
+        }
+
+        const run = async (args : string[]) => {
+            await childProcessAsync.spawn("docker", args, {
+                cwd: this.path,
+                encoding: "utf-8",
+            });
+        };
+
+        let buildServices : string[] = [];
+        if (pullGit) {
+            await this.checkBuildx();
+            const serviceRepos = await this.getGitBuildServiceRepos();
+            for (const repo of new Set(serviceRepos.values())) {
+                await childProcessAsync.spawn("git", [ "-c", "safe.directory=*", "pull", "--ff-only" ], {
+                    cwd: path.join(this.path, repo),
+                    encoding: "utf-8",
+                });
+            }
+            buildServices = [ ...serviceRepos.keys() ];
+        }
+
+        // Per service: only restart what is already running
+        const ps = await childProcessAsync.spawn("docker", this.getComposeOptions("ps", "--format", "json"), {
+            cwd: this.path,
+            encoding: "utf-8",
+        });
+        const running = parseRunningServices(ps.stdout?.toString() ?? "");
+
+        const commands = buildAutoUpdateCommands((command : string, ...args : string[]) => this.getComposeOptions(command, ...args), {
+            services,
+            buildServices,
+            running,
+        });
+        for (const args of commands) {
+            await run(args);
+        }
+    }
+
+    /**
+     * Compose builds need the buildx plugin; fail with a clear reason instead of "exit code 1".
+     */
+    protected async checkBuildx() {
+        try {
+            await childProcessAsync.spawn("docker", [ "buildx", "version" ], {
+                cwd: this.path,
+                encoding: "utf-8",
+            });
+        } catch (e) {
+            throw new Error("docker buildx plugin is not available (`docker buildx version` failed); install it to rebuild git-based services");
+        }
     }
 
     async joinCombinedTerminal(socket: DockgeSocket) {
