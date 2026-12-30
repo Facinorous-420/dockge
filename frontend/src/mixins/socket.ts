@@ -36,6 +36,9 @@ export default defineComponent({
 
             stackList: {},
 
+            // Live container stats of the stack page that is open, key "<endpoint>:<stack>"
+            containerStatsFeed: {} as Record<string, Record<string, object | null>>,
+
             // All stack list from all agents
             allAgentStackList: {} as Record<string, object>,
 
@@ -284,6 +287,10 @@ export default defineComponent({
                     return;
                 }
                 terminal.write(data);
+            });
+
+            agentSocket.on("containerStats", (res : { endpoint? : string, stack : string, stats : Record<string, object | null> }) => {
+                this.containerStatsFeed[(res.endpoint ?? "") + ":" + res.stack] = res.stats;
             });
 
             agentSocket.on("stackList", (res) => {

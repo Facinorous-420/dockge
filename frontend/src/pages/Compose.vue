@@ -166,7 +166,7 @@
                             :is-edit-mode="isEditMode"
                             :first="name === Object.keys(jsonConfig.services)[0]"
                             :serviceStatus="serviceStatusList[name]"
-                            :dockerStats="dockerStats"
+                            :container-stats="containerStats"
                             :processing="processing"
                             :auto-update-enabled="updateStatus.autoUpdate"
                             :auto-update-on="updateStatus.flags.containers[stack.name + '/' + name] === true"
@@ -331,7 +331,7 @@ const envDefault = "# VARIABLE=value #comment";
 let yamlErrorTimeout = null;
 
 let serviceStatusTimeout = null;
-let dockerStatsTimeout = null;
+
 let updateStatusTimeout = null;
 
 export default {
@@ -392,19 +392,24 @@ export default {
                 flags: { containers: {},
                     git: {} },
                 results: [] },
-            dockerStats: {},
             isEditMode: false,
             submitted: false,
             showDeleteDialog: false,
             deleteStackFiles: false,
             newContainerName: "",
             stopServiceStatusTimeout: false,
-            stopDockerStatsTimeout: false,
+            statsLeft: false,
+
         };
     },
     computed: {
         stackBadgeTooltip() {
             return stackListBadge(this.globalStack).tooltip;
+        },
+
+        /** Live stats of this stack's containers, by container name */
+        containerStats() {
+            return this.$root.containerStatsFeed[this.endpoint + ":" + this.stack.name] ?? {};
         },
 
         updateCheckedAt() {
@@ -591,11 +596,15 @@ export default {
         }
 
         this.requestServiceStatus();
-        this.requestDockerStats();
+        this.subscribeContainerStats();
         this.requestUpdateStatus();
         this.$root.getSocket().on("updateStatusChanged", this.requestUpdateStatus);
+        // A new socket after a reconnect has no subscription on the server
+        this.$root.getSocket().on("connect", this.subscribeContainerStats);
     },
     unmounted() {
+        this.$root.getSocket().off("connect", this.subscribeContainerStats);
+        this.unsubscribeContainerStats();
         clearTimeout(updateStatusTimeout);
         this.$root.getSocket().off("updateStatusChanged", this.requestUpdateStatus);
 
@@ -644,13 +653,6 @@ export default {
             }, 5000);
         },
 
-        startDockerStatsTimeout() {
-            clearTimeout(dockerStatsTimeout);
-            dockerStatsTimeout = setTimeout(async () => {
-                this.requestDockerStats();
-            }, 5000);
-        },
-
         requestServiceStatus() {
             // Do not request if it is add mode
             if (this.isAdd) {
@@ -667,15 +669,22 @@ export default {
             });
         },
 
-        requestDockerStats() {
-            this.$root.emitAgent(this.endpoint, "dockerStats", (res) => {
-                if (res.ok) {
-                    this.dockerStats = res.dockerStats;
-                }
-                if (!this.stopDockerStatsTimeout) {
-                    this.startDockerStatsTimeout();
-                }
-            });
+        /** Live CPU / memory / I/O feed: the server polls only while this page is subscribed */
+        subscribeContainerStats() {
+            if (this.isAdd || !this.stack.name || this.statsLeft) {
+                return;
+            }
+            this.$root.emitAgent(this.endpoint, "subscribeContainerStats", this.stack.name, () => {});
+        },
+
+        unsubscribeContainerStats() {
+            if (this.statsLeft) {
+                return;
+            }
+            this.statsLeft = true;
+            if (this.stack.name && !this.isAdd) {
+                this.$root.emitAgent(this.endpoint, "unsubscribeContainerStats", this.stack.name, () => {});
+            }
         },
 
         exitConfirm(next) {
@@ -695,10 +704,9 @@ export default {
         exitAction() {
             console.log("exitAction");
             this.stopServiceStatusTimeout = true;
-            this.stopDockerStatsTimeout = true;
+            this.unsubscribeContainerStats();
             clearTimeout(updateStatusTimeout);
             clearTimeout(serviceStatusTimeout);
-            clearTimeout(dockerStatsTimeout);
 
             // Leave Combined Terminal
             console.debug("leaveCombinedTerminal", this.endpoint, this.stack.name);

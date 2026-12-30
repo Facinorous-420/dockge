@@ -322,6 +322,45 @@ export class DockerSocketHandler extends AgentSocketHandler {
             }
         });
 
+        // Live container stats: subscribe while the stack page is open, unsubscribe on leave (or disconnect)
+        agentSocket.on("subscribeContainerStats", async (stackName : unknown, callback) => {
+            try {
+                checkLogin(socket);
+
+                if (typeof(stackName) !== "string") {
+                    throw new ValidationError("Stack name must be a string");
+                }
+
+                // Throws for an unknown or invalid stack name
+                await Stack.getStack(server, stackName, true);
+                server.containerStatsHub.subscribe(stackName, socket.id, (payload) => {
+                    socket.emitAgent("containerStats", { ...payload });
+                });
+                callbackResult({
+                    ok: true,
+                }, callback);
+            } catch (e) {
+                callbackError(e, callback);
+            }
+        });
+
+        agentSocket.on("unsubscribeContainerStats", async (stackName : unknown, callback) => {
+            try {
+                checkLogin(socket);
+
+                if (typeof(stackName) !== "string") {
+                    throw new ValidationError("Stack name must be a string");
+                }
+
+                server.containerStatsHub.unsubscribe(stackName, socket.id);
+                callbackResult({
+                    ok: true,
+                }, callback);
+            } catch (e) {
+                callbackError(e, callback);
+            }
+        });
+
         // Docker stats
         agentSocket.on("dockerStats", async (callback) => {
             try {

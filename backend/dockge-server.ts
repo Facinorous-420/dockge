@@ -38,6 +38,7 @@ import { AgentSocketHandler } from "./agent-socket-handler";
 import { AgentSocket } from "../common/agent-socket";
 import { ManageAgentSocketHandler } from "./socket-handlers/manage-agent-socket-handler";
 import { Terminal } from "./terminal";
+import { ContainerStatsHub, fetchContainerStats, STATS_CONCURRENCY, STATS_INTERVAL_MS, STATS_RELIST_MS } from "./container-stats";
 
 export class DockgeServer {
     app : Express;
@@ -77,6 +78,26 @@ export class DockgeServer {
      */
     needSetup = false;
     updateChecker = new UpdateChecker(this);
+
+    /** Live container stats; polls only while a socket is subscribed to a stack page */
+    containerStatsHub = new ContainerStatsHub({
+        intervalMs: STATS_INTERVAL_MS,
+        relistEveryMs: STATS_RELIST_MS,
+        concurrency: STATS_CONCURRENCY,
+        listRunning: async (stackName : string) => {
+            const stack = await Stack.getStack(this, stackName, true);
+            const out : string[] = [];
+            for (const list of (await stack.getServiceStatusList()).values()) {
+                for (const s of list as { state? : string, name? : string }[]) {
+                    if (s.state === "running" && s.name) {
+                        out.push(s.name);
+                    }
+                }
+            }
+            return out;
+        },
+        fetchStats: (name : string) => fetchContainerStats(name),
+    });
 
     jwtSecret : string = "";
 
@@ -314,6 +335,7 @@ export class DockgeServer {
             dockgeSocket.on("disconnect", () => {
                 log.info("server", "Socket disconnected!");
                 dockgeSocket.instanceManager.disconnectAll();
+                this.containerStatsHub.unsubscribeAll(dockgeSocket.id);
             });
 
         });

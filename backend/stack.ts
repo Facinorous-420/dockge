@@ -771,14 +771,16 @@ export class Stack {
 
             let lines = res.stdout?.toString().split("\n");
 
-            const addLine = (obj: { Service: string, State: string, Name: string, Health: string }) => {
+            const addLine = (obj: { Service: string, State: string, Name: string, Health: string, Status?: string }) => {
                 if (!statusList.has(obj.Service)) {
                     statusList.set(obj.Service, []);
                 }
                 statusList.get(obj.Service)?.push({
                     status: obj.Health || obj.State,
                     state: obj.State,
-                    name: obj.Name
+                    name: obj.Name,
+                    // Docker's own text, like "Up 10 hours (healthy)"
+                    statusText: typeof obj.Status === "string" ? obj.Status : "",
                 });
             };
 
