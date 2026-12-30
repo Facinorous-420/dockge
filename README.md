@@ -36,7 +36,7 @@ This is a fork of [louislam/dockge](https://github.com/louislam/dockge) (via [Dr
 
 The update checker tells you when a stack has something newer to run. Auto update (optional, off by default) can then apply it for the containers you pick. The checker is read-only: it never changes a container. Both are added in this fork and are not in upstream Dockge.
 
-The screenshots in this section come from a test harness that renders the real frontend with made-up demo data (fictional stacks, no live Dockge, no real hosts).
+The screenshots in this section come from a test harness that renders the real frontend with made-up demo data (fictional stacks, no live Dockge, no real hosts). The stack-page screenshots hide the compose.yaml editor column.
 
 #### Update checker
 
@@ -115,13 +115,14 @@ While a check runs, Check now shows a spinner and the progress:
 	<source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-checking-dark.png">
 	<img src="docs/images/settings-checking-light.png" width="720" alt="Settings > Updates while a check is running: Checking... 3/6">
 </picture>
+
 What it does after a check finds an update:
 
 - Only containers whose own toggle is on are touched. Other containers in the stack, and the services they depend on, are left alone: for an image service it runs `docker compose pull <service>` and then `docker compose up -d --no-deps <service>`, never a bare `up` and never `--remove-orphans`.
 - Only services that are running are redeployed. A service you stopped stays stopped. A stopped git-built service is still rebuilt, and the result says so ("rebuilt, container is stopped; start it to use the new build").
 - A locally built image is never pulled. For a git-built service (global switch, the stack's **Auto (git)** toggle and the service's own toggle all on) Dockge runs `git pull --ff-only` in its repo, then `docker compose build <service>` and `docker compose up -d --no-deps <service>` for the flagged services only. The build needs the `docker buildx` plugin; without it the update fails with a clear message and nothing is pulled or rebuilt.
-- A git update **refuses to run** (nothing is pulled or rebuilt) when the repo has uncommitted changes to tracked files, is on a detached HEAD, has no upstream branch, or has diverged from its upstream (it only fast-forwards). The reason is shown on the stack page.
-- The stack page shows the last result under the stack header: "Auto updated 14:02", "Auto update skipped: <reason>" or, in red, "Auto update failed: <reason>". At most the last 200 stacks are remembered, and the message is shortened to 400 characters.
+- A git update **refuses to run** (nothing is pulled or rebuilt) when the repo has uncommitted changes to tracked files, is on a detached HEAD, has no upstream branch (shown as a git rev-list error), or has diverged from its upstream (it only fast-forwards). The reason is shown on the stack page.
+- The stack page shows the last result under the Containers heading: "Auto updated 14:02", "Auto update skipped: <reason>" or, in red, "Auto update failed: <reason>". At most the last 200 stacks are remembered, and the message is shortened to 400 characters.
 - Every command has a hard time limit: git 2 minutes, `compose pull` and `up` 10 minutes, `compose build` 30 minutes. A command that hangs (for example a git server waiting for credentials) is stopped, along with everything it started, and the stack shows "Auto update failed: git pull timed out after 2 min". Git never prompts for a password or key.
 - If the lookup failed or is unknown, nothing is redeployed.
 - If the stack is busy with an action started from the UI, the stack is skipped until the next check.
@@ -307,12 +308,6 @@ docker compose pull && docker compose up -d
 ## Screenshots
 
 Screenshots of this fork's UI are in [Update checker and auto update](#update-checker-and-auto-update).
-
-
-
-
-
-
 
 ## Motivations
 
