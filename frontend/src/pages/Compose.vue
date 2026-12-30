@@ -63,8 +63,8 @@
                         </BDropdownItem>
                     </BDropdown>
 
-                    <!-- Git stacks: auto update of the git repo(s). Shown when global Auto update is on, or a flag is still stored so it can be turned off -->
-                    <div v-if="!isEditMode && gitRepos.length > 0 && (updateStatus.autoUpdate || updateStatus.flags.git[stack.name] === true)" class="btn-group me-2" role="group">
+                    <!-- Git stacks: auto update of the git repo(s). Only shown while the global Auto update switch is on -->
+                    <div v-if="!isEditMode && gitRepos.length > 0 && updateStatus.autoUpdate" class="btn-group me-2" role="group">
                         <button
                             class="btn"
                             :class="gitAutoUpdateOn ? 'btn-primary' : 'btn-normal'"
@@ -576,9 +576,11 @@ export default {
         this.requestServiceStatus();
         this.requestDockerStats();
         this.requestUpdateStatus();
+        this.$root.getSocket().on("updateStatusChanged", this.requestUpdateStatus);
     },
     unmounted() {
         clearTimeout(updateStatusTimeout);
+        this.$root.getSocket().off("updateStatusChanged", this.requestUpdateStatus);
 
     },
     methods: {

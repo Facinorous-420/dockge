@@ -323,6 +323,11 @@ export class MainSocketHandler extends SocketHandler {
 
                 server.sendInfo(socket);
 
+                // Let every open page of this user pick up the global Auto update switch live
+                if (socket.userID) {
+                    server.io.to(socket.userID.toString()).emit("updateStatusChanged");
+                }
+
             } catch (e) {
                 if (e instanceof Error) {
                     callback({

@@ -7,7 +7,7 @@ import { Stack } from "./stack";
 import { fetchRemoteDigest } from "./registry-digest";
 import {
     AutoUpdateFlags, buildStackResult, checkContainers, checkGitRepo, emptyFlags, ExecFn, GitUpdate, isCheckDue,
-    parseComposePs, planAutoUpdate, StackUpdateResult, withFlag
+    parseComposePs, planAutoUpdate, StackUpdateResult, setFlagIfEnabled
 } from "./update-check-logic";
 
 const exec : ExecFn = async (cmd, args, cwd) => {
@@ -72,7 +72,8 @@ export class UpdateChecker {
     }
 
     async setFlag(kind : "container" | "git", stack : string, service : string | null, enabled : boolean) {
-        const next = withFlag(await this.getFlags(), kind, stack, service, enabled);
+        const globalOn = (await Settings.get("autoUpdate")) === true;
+        const next = setFlagIfEnabled(globalOn, await this.getFlags(), kind, stack, service, enabled);
         await Settings.set("autoUpdateFlags", next, "autoUpdate");
     }
 

@@ -3,7 +3,7 @@ import { RegistryLookupError } from "../backend/registry-digest";
 import assert from "node:assert/strict";
 import {
     buildStackResult, checkContainers, checkGitRepo, compareDigests, describeUpdates, emptyFlags,
-    isCheckDue, normalizeIntervalHours, parseComposePs, planAutoUpdate, withFlag, ExecFn,
+    isCheckDue, normalizeIntervalHours, parseComposePs, planAutoUpdate, setFlagIfEnabled, withFlag, ExecFn,
     buildAutoUpdateCommands, parseRunningServices, RemoteDigestFn, stackUpdateFields,
 } from "../backend/update-check-logic";
 
@@ -226,4 +226,40 @@ test("compareDigests: only digests of the image's own repo count when the image 
     assert.equal(compareDigests([ "ghcr.io/foo/bar@" + A ], A, "ghcr.io/foo/bar:v2"), "current");
     // Nothing matches the repo name (mirror / retag): fall back to any-digest match
     assert.equal(compareDigests([ "mirror/x@" + A ], A, "nginx"), "current");
+});
+
+test("setFlagIfEnabled: global off refuses every flag change and keeps stored flags", () => {
+    const stored = withFlag(withFlag(emptyFlags(), "container", "s", "web", true), "git", "s", null, true);
+    assert.throws(() => setFlagIfEnabled(false, stored, "container", "s", "db", true), /Auto update is off/);
+    assert.throws(() => setFlagIfEnabled(false, stored, "container", "s", "web", false), /Auto update is off/);
+    assert.throws(() => setFlagIfEnabled(false, stored, "git", "s", null, false), /Auto update is off/);
+    assert.throws(() => setFlagIfEnabled(undefined as unknown as boolean, stored, "git", "s", null, false), /Auto update is off/);
+    assert.deepEqual(stored.containers, { "s/web": true });
+    assert.deepEqual(stored.git, { s: true });
+});
+
+test("global switch: off plans nothing even with flags on; on plans only flagged items and accepts flag changes", () => {
+    const result = buildStackResult("s", 1, [
+        { service: "web",
+            container: "s-web-1",
+            image: "nginx",
+            status: "update" },
+        { service: "db",
+            container: "s-db-1",
+            image: "pg",
+            status: "update" },
+    ], [{ repo: "app",
+        behind: 2 }]);
+    let flags = withFlag(withFlag(emptyFlags(), "container", "s", "web", true), "git", "s", null, true);
+    assert.deepEqual(planAutoUpdate(false, flags, result), { services: [],
+        pullGit: false });
+    // stored flags survive the switch being off, and apply again when it is back on
+    assert.deepEqual(flags.containers, { "s/web": true });
+    assert.deepEqual(planAutoUpdate(true, flags, result), { services: [ "web" ],
+        pullGit: true });
+    flags = setFlagIfEnabled(true, flags, "git", "s", null, false);
+    assert.deepEqual(planAutoUpdate(true, flags, result), { services: [ "web" ],
+        pullGit: false });
+    flags = setFlagIfEnabled(true, flags, "container", "s", "db", true);
+    assert.deepEqual(planAutoUpdate(true, flags, result).services.sort(), [ "db", "web" ]);
 });

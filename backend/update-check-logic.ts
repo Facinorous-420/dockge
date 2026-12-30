@@ -284,6 +284,14 @@ export function withFlag(flags : AutoUpdateFlags, kind : "container" | "git", st
     return next;
 }
 
+/** Same as withFlag, but refuses while the global Auto update switch is off. Stored flags are untouched. */
+export function setFlagIfEnabled(globalOn : boolean, flags : AutoUpdateFlags, kind : "container" | "git", stack : string, service : string | null, enabled : boolean) : AutoUpdateFlags {
+    if (globalOn !== true) {
+        throw new Error("Auto update is off: turn on the global Auto update switch in Settings first");
+    }
+    return withFlag(flags, kind, stack, service, enabled);
+}
+
 /**
  * Names of the services that have a running container, from `docker compose ps --format json`
  * (without -a). Services stopped on purpose are not in the set.
