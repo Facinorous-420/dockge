@@ -21,6 +21,7 @@ import childProcessAsync from "promisify-child-process";
 import { Settings } from "./settings";
 import { parseRunningServices, runServiceUpdate, ServiceUpdateOutcome, SKIPPED, stackUpdateFields, StackUpdateResult } from "./update-check-logic";
 import { runStackAutoUpdate, spawnCapped } from "./auto-update";
+import { composeOptions } from "./compose-options";
 
 export interface DeleteOptions {
     deleteStackFiles: boolean
@@ -458,13 +459,10 @@ export class Stack {
 
     getComposeOptions(command : string, ...extraOptions : string[]) {
         //--env-file ./../global.env --env-file .env
-        let options = [ "compose", command, ...extraOptions ];
-        if (fs.existsSync(path.join(this.server.stacksDir, "global.env"))) {
-            if (fs.existsSync(path.join(this.path, ".env"))) {
-                options.splice(1, 0, "--env-file", "./.env");
-            }
-            options.splice(1, 0, "--env-file", "../global.env");
-        }
+        const options = composeOptions(command, extraOptions, {
+            globalEnv: fs.existsSync(path.join(this.server.stacksDir, "global.env")),
+            stackEnv: fs.existsSync(path.join(this.path, ".env")),
+        });
         console.log(options);
         return options;
     }
@@ -674,9 +672,6 @@ export class Stack {
             return SKIPPED;
         }
 
-        if (buildServices.length > 0) {
-            await this.checkBuildx();
-        }
         return runStackAutoUpdate({
             compose: (command : string, ...args : string[]) => this.getComposeOptions(command, ...args),
             run: spawnCapped,
@@ -685,20 +680,6 @@ export class Stack {
                 buildServices },
             serviceRepos: await this.getGitBuildServiceRepos(),
         });
-    }
-
-    /**
-     * Compose builds need the buildx plugin; fail with a clear reason instead of "exit code 1".
-     */
-    protected async checkBuildx() {
-        try {
-            await childProcessAsync.spawn("docker", [ "buildx", "version" ], {
-                cwd: this.path,
-                encoding: "utf-8",
-            });
-        } catch (e) {
-            throw new Error("docker buildx plugin is not available (`docker buildx version` failed); install it to rebuild git-based services");
-        }
     }
 
     async joinCombinedTerminal(socket: DockgeSocket) {

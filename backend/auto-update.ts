@@ -4,6 +4,7 @@
  */
 import { spawn } from "child_process";
 import path from "path";
+import { commandEnv } from "./command-env";
 import { AUTO_LAST_MAX_ENTRIES, AUTO_LAST_MAX_MESSAGE, boundAutoLast, buildAutoUpdateCommands, parseRunningServices } from "./update-check-logic";
 
 /** What the last auto update of a stack did. Shown in the Dockge log and on the stack page. */
@@ -23,6 +24,37 @@ const REASON_MAX = 400;
 /** Remove credentials from URLs ("https://user:token@host") before text goes to a log or the UI. */
 export function scrub(text : string) : string {
     return text.replace(/:\/\/[^@\s/]+@/g, "://***@");
+}
+
+const ANSI_RE = /\u001b\[[0-9;?]*[A-Za-z]/g;
+/** Build progress lines (BuildKit "#7 DONE 0.1s", "#8 CACHED", "#9 [internal] ...", "#4 sha256:...") say nothing about why a build failed. */
+const NOISE_RE = /^#\d+\s+(DONE|CACHED|\d+(\.\d+)?\s|\[|sha256:|resolve |transferring |exporting |naming |unpacking )/;
+const REASON_RE = /error|failed|denied|not found|no such|cannot|unable|fatal|unauthorized|refused|timeout|timed out|exit code/i;
+
+/**
+ * The last few meaningful lines of a command's output, joined with " | ", for the stack page and the log.
+ * Strips colour codes, blank lines, build progress noise and URL credentials. Lines that look like an error
+ * win over the plain last lines. Nothing is added: "buildx" shows up only if the output itself says it.
+ */
+export function failureTail(output : string, lines = 4) : string {
+    const all = scrub(output.replace(ANSI_RE, "")).split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !NOISE_RE.test(l) && !/^-{3,}$/.test(l));
+    const errors = all.filter((l) => REASON_RE.test(l));
+    return (errors.length > 0 ? errors : all).slice(-lines).join(" | ").slice(-REASON_MAX);
+}
+
+/**
+ * The environment of an auto update child. Docker/compose get exactly what the UI terminal gives them
+ * (commandEnv); only git gets extra settings so it can never wait for a password or a host key prompt.
+ */
+export function childEnv(cmd : string) : Record<string, string> {
+    const env = commandEnv();
+    if (cmd !== "git") {
+        return env;
+    }
+    return { ...env,
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_ASKPASS: "true",
+        GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || "ssh -o BatchMode=yes" };
 }
 
 /** Hard limits per command, so a hung git pull or a stuck build can never block the update checker forever. */
@@ -81,10 +113,7 @@ export function spawnCapped(cmd : string, args : string[], cwd? : string, option
         };
         const child = spawn(cmd, args, { cwd,
             detached: true,
-            env: { ...process.env,
-                GIT_TERMINAL_PROMPT: "0",
-                GIT_ASKPASS: "true",
-                GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || "ssh -o BatchMode=yes" },
+            env: childEnv(cmd),
             stdio: [ "ignore", "pipe", "pipe" ] });
         const killGroup = (signal : NodeJS.Signals) => {
             try {
@@ -126,7 +155,7 @@ export function spawnCapped(cmd : string, args : string[], cwd? : string, option
                 done(() => resolve(out));
                 return;
             }
-            const tail = scrub((err.trim() || out.trim()).split("\n").slice(-4).join(" | ")).slice(-REASON_MAX);
+            const tail = failureTail(err.trim() || out.trim());
             done(() => reject(new Error(scrub(`${cmd} ${verbOf(args)} ${signal ? "was killed by " + signal : "exited with code " + code}${tail ? ": " + tail : ""}`.replace(/\s+/g, " ")))));
         });
     });
