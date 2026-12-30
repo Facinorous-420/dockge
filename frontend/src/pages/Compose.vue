@@ -153,6 +153,10 @@
                             :serviceStatus="serviceStatusList[name]"
                             :dockerStats="dockerStats"
                             :processing="processing"
+                            :auto-update-enabled="updateStatus.autoUpdate"
+                            :auto-update-on="updateStatus.flags.containers[stack.name + '/' + name] === true"
+                            :update-status="updateStatusFor(name)"
+                            @set-auto-update="setAutoUpdate"
                             @start-service="startService"
                             @stop-service="stopService"
                             @restart-service="restartService"
@@ -364,6 +368,10 @@ export default {
 
             },
             serviceStatusList: {},
+            updateStatus: { autoUpdate: false,
+                flags: { containers: {},
+                    git: {} },
+                results: [] },
             dockerStats: {},
             isEditMode: false,
             submitted: false,
@@ -461,6 +469,10 @@ export default {
         },
     },
     watch: {
+        "globalStack.updateInfo"() {
+            this.requestUpdateStatus();
+        },
+
         "stack.composeYAML": {
             handler() {
                 if (this.editorFocus) {
@@ -543,11 +555,37 @@ export default {
 
         this.requestServiceStatus();
         this.requestDockerStats();
+        this.requestUpdateStatus();
     },
     unmounted() {
 
     },
     methods: {
+        requestUpdateStatus() {
+            if (this.isAdd) {
+                return;
+            }
+            this.$root.getSocket().emit("getUpdateStatus", (res) => {
+                if (res.ok) {
+                    this.updateStatus = res.data;
+                }
+            });
+        },
+
+        updateStatusFor(service) {
+            const result = this.updateStatus.results.find((r) => r.stack === this.stack.name);
+            return result?.containers.find((c) => c.service === service) ?? null;
+        },
+
+        setAutoUpdate(service, enabled) {
+            this.$root.getSocket().emit("setAutoUpdateFlag", "container", this.stack.name, service, enabled, (res) => {
+                if (!res.ok) {
+                    this.$root.toastRes(res);
+                }
+                this.requestUpdateStatus();
+            });
+        },
+
         startServiceStatusTimeout() {
             clearTimeout(serviceStatusTimeout);
             serviceStatusTimeout = setTimeout(async () => {

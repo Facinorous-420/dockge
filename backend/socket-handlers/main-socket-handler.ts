@@ -344,6 +344,7 @@ export class MainSocketHandler extends SocketHandler {
                         checking: server.updateChecker.checking,
                         results: [ ...server.updateChecker.results.values() ],
                         flags: await server.updateChecker.getFlags(),
+                        autoUpdate: (await Settings.get("autoUpdate")) === true,
                     },
                 });
             } catch (e) {

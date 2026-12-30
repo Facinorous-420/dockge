@@ -23,32 +23,6 @@
                 {{ status.checking ? $t("checking") : lastCheckText }}
             </span>
         </div>
-
-        <div v-if="status.results.length === 0" class="form-text">{{ $t("noUpdateResults") }}</div>
-
-        <div v-for="result in status.results" :key="result.stack" class="shadow-box mb-3 p-3">
-            <div class="d-flex align-items-center mb-2">
-                <strong>{{ result.stack }}</strong>
-                <span v-if="result.updateAvailable" class="badge bg-warning text-dark ms-2">{{ $t("updateAvailable") }}</span>
-            </div>
-
-            <div v-for="c in result.containers" :key="c.container" class="form-check form-switch">
-                <input :id="`au-${result.stack}-${c.service}`" class="form-check-input" type="checkbox" :checked="isOn('containers', result.stack + '/' + c.service)" @change="setFlag('container', result.stack, c.service, $event.target.checked)" />
-                <label class="form-check-label" :for="`au-${result.stack}-${c.service}`">
-                    {{ c.service }} <span class="text-muted">({{ c.image }})</span>
-                    <span v-if="c.status === 'update'" class="badge bg-warning text-dark ms-1">{{ $t("updateAvailable") }}</span>
-                    <span v-else-if="c.status === 'error' || c.status === 'skipped'" class="text-muted ms-1" :title="c.reason">— {{ c.status }}</span>
-                </label>
-            </div>
-
-            <div v-if="result.git.length > 0" class="form-check form-switch">
-                <input :id="`au-git-${result.stack}`" class="form-check-input" type="checkbox" :checked="isOn('git', result.stack)" @change="setFlag('git', result.stack, null, $event.target.checked)" />
-                <label class="form-check-label" :for="`au-git-${result.stack}`">
-                    {{ $t("autoUpdateGit") }}
-                    <span v-if="gitBehind(result) > 0" class="badge bg-warning text-dark ms-1">{{ $t("gitBehind", [ gitBehind(result) ]) }}</span>
-                </label>
-            </div>
-        </div>
     </div>
 </template>
 
@@ -59,13 +33,10 @@ export default {
     data() {
         return {
             status: {
+                autoUpdate: false,
                 lastCheck: null,
                 checking: false,
                 results: [],
-                flags: {
-                    containers: {},
-                    git: {},
-                },
             },
             poll: null,
         };
@@ -117,22 +88,6 @@ export default {
             });
         },
 
-        isOn(map, key) {
-            return this.status.flags[map][key] === true;
-        },
-
-        setFlag(kind, stack, service, enabled) {
-            this.$root.getSocket().emit("setAutoUpdateFlag", kind, stack, service, enabled, (res) => {
-                if (!res.ok) {
-                    this.$root.toastRes(res);
-                }
-                this.load();
-            });
-        },
-
-        gitBehind(result) {
-            return result.git.reduce((n, g) => n + g.behind, 0);
-        },
     },
 };
 </script>

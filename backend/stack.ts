@@ -19,7 +19,7 @@ import {
 import { InteractiveTerminal, Terminal } from "./terminal";
 import childProcessAsync from "promisify-child-process";
 import { Settings } from "./settings";
-import { buildAutoUpdateCommands, describeUpdates, parseRunningServices, StackUpdateResult } from "./update-check-logic";
+import { buildAutoUpdateCommands, parseRunningServices, stackUpdateFields, StackUpdateResult } from "./update-check-logic";
 
 export interface DeleteOptions {
     deleteStackFiles: boolean
@@ -95,8 +95,7 @@ export class Stack {
             isManagedByDockge: this.isManagedByDockge,
             composeFileName: this._composeFileName,
             endpoint,
-            updateAvailable: Stack.updateInfoProvider?.(this.name)?.updateAvailable === true,
-            updateInfo: describeUpdates(Stack.updateInfoProvider?.(this.name)),
+            ...stackUpdateFields(Stack.updateInfoProvider?.(this.name)),
         };
     }
 

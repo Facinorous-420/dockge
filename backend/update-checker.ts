@@ -4,6 +4,7 @@ import { DockgeServer } from "./dockge-server";
 import { log } from "./log";
 import { Settings } from "./settings";
 import { Stack } from "./stack";
+import { fetchRemoteDigest } from "./registry-digest";
 import {
     AutoUpdateFlags, buildStackResult, checkContainers, checkGitRepo, emptyFlags, ExecFn, GitUpdate, isCheckDue,
     parseComposePs, planAutoUpdate, StackUpdateResult, withFlag
@@ -115,7 +116,7 @@ export class UpdateChecker {
 
     protected async checkStack(stack : Stack) : Promise<StackUpdateResult> {
         const rows = parseComposePs(await exec("docker", stack.getComposeOptions("ps", "-a", "--format", "json"), stack.path));
-        const containers = await checkContainers(exec, rows, stack.path);
+        const containers = await checkContainers(exec, rows, stack.path, (image) => fetchRemoteDigest(image));
         const git : GitUpdate[] = [];
         for (const repo of await stack.getGitBuildRepos()) {
             git.push(await checkGitRepo(exec, repo, path.join(stack.path, repo)));

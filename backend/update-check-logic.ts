@@ -3,9 +3,20 @@
  * so it can be unit tested with a fake `exec`.
  */
 
+import { RegistryLookupError, parseImageRef } from "./registry-digest";
+
 export type ExecFn = (cmd : string, args : string[], cwd? : string) => Promise<string>;
 
-export type ContainerStatus = "update" | "current" | "skipped" | "error";
+
+/** Looks up the digest the registry currently serves for an image reference. */
+export type RemoteDigestFn = (image : string) => Promise<string>;
+
+/**
+ * update: registry has a newer image; current: up to date; skipped: digest-pinned;
+ * local: locally built, no registry digest; unknown: lookup failed for a transient reason
+ * (rate limit, timeout, login), retried next check; error: anything else.
+ */
+export type ContainerStatus = "update" | "current" | "skipped" | "local" | "unknown" | "error";
 
 export interface ContainerUpdate {
     service : string;
@@ -110,10 +121,10 @@ export function compareDigests(localRepoDigests : string[], remoteDigest : strin
 
 /**
  * Check every container of a stack against its registry tag.
- * Locally built images and digest-pinned images are skipped; failures are reported
- * as "error" and never as "update".
+ * Locally built images and digest-pinned images are skipped. A lookup that fails for a
+ * transient reason is "unknown" (retried next check); no failure is ever reported as "update".
  */
-export async function checkContainers(exec : ExecFn, rows : ComposePsRow[], cwd : string) : Promise<ContainerUpdate[]> {
+export async function checkContainers(exec : ExecFn, rows : ComposePsRow[], cwd : string, lookup : RemoteDigestFn) : Promise<ContainerUpdate[]> {
     const out : ContainerUpdate[] = [];
     const remoteCache = new Map<string, Promise<string>>();
 
@@ -126,7 +137,7 @@ export async function checkContainers(exec : ExecFn, rows : ComposePsRow[], cwd 
         };
         out.push(item);
 
-        if (isPinnedByDigest(row.Image)) {
+        if (isPinnedByDigest(row.Image) || "pinned" in parseImageRef(row.Image)) {
             item.status = "skipped";
             item.reason = "pinned by digest";
             continue;
@@ -138,14 +149,13 @@ export async function checkContainers(exec : ExecFn, rows : ComposePsRow[], cwd 
             const digestJson = (await exec("docker", [ "image", "inspect", "--format", "{{json .RepoDigests}}", imageId ], cwd)).trim();
             const repoDigests : string[] = JSON.parse(digestJson || "null") ?? [];
             if (repoDigests.length === 0) {
-                item.status = "skipped";
-                item.reason = "built locally (no registry digest)";
+                item.status = "local";
+                item.reason = "no local digest, image built locally";
                 continue;
             }
 
             if (!remoteCache.has(row.Image)) {
-                remoteCache.set(row.Image, exec("docker", [ "buildx", "imagetools", "inspect", row.Image, "--format", "{{json .Manifest.Digest}}" ], cwd)
-                    .then((s) => JSON.parse(s.trim())));
+                remoteCache.set(row.Image, lookup(row.Image));
             }
             const remoteDigest = await remoteCache.get(row.Image) as string;
             if (typeof remoteDigest !== "string" || !remoteDigest.startsWith("sha256:")) {
@@ -158,6 +168,9 @@ export async function checkContainers(exec : ExecFn, rows : ComposePsRow[], cwd 
         } catch (e) {
             item.status = "error";
             item.reason = e instanceof Error ? e.message.split("\n")[0].slice(0, 200) : "unknown error";
+            if (e instanceof RegistryLookupError && e.kind !== "not-found" && e.kind !== "unexpected") {
+                item.status = "unknown";
+            }
         }
     }
     return out;
@@ -207,6 +220,10 @@ export function describeUpdates(result : StackUpdateResult | undefined) : string
     const behind = result.git.filter((g) => g.behind > 0);
     if (behind.length > 0) {
         parts.push("Git behind: " + behind.map((g) => `${g.repo} (${g.behind})`).join(", "));
+    }
+    const failed = result.containers.filter((c) => c.status === "unknown" || c.status === "error");
+    if (failed.length > 0) {
+        parts.push("Could not check: " + failed.map((c) => `${c.service} (${c.reason ?? c.status})`).join(", "));
     }
     return parts.join("; ");
 }
@@ -305,4 +322,15 @@ export function buildAutoUpdateCommands(
         cmds.push(compose("up", "-d", "--no-deps", ...upServices));
     }
     return cmds;
+}
+
+/**
+ * The fields the stack list carries for the badge. Independent of the auto update setting:
+ * auto update only decides whether updates are applied, never whether they are shown.
+ */
+export function stackUpdateFields(result : StackUpdateResult | undefined) : { updateAvailable : boolean, updateInfo : string } {
+    return {
+        updateAvailable: result?.updateAvailable === true,
+        updateInfo: describeUpdates(result),
+    };
 }
