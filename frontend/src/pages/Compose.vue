@@ -66,15 +66,15 @@
                     <!-- Git stacks: auto update of the git repo(s). Only shown while the global Auto update switch is on -->
                     <div v-if="!isEditMode && gitRepos.length > 0 && updateStatus.autoUpdate" class="btn-group me-2" role="group">
                         <button
-                            class="btn"
-                            :class="gitAutoUpdateOn ? 'btn-primary' : 'btn-normal'"
+                            class="btn btn-normal auto-toggle"
+                            :class="{ 'is-on': gitAutoUpdateOn }"
                             :aria-pressed="gitAutoUpdateOn"
                             :title="$t('autoUpdateGitHint')"
                             data-testid="auto-update-git-toggle"
                             @click="setGitAutoUpdate(!gitAutoUpdateOn)"
                         >
-                            <font-awesome-icon icon="code-branch" class="me-1" />
-                            {{ $t("autoUpdateGit") }}: {{ gitAutoUpdateOn ? $t("On") : $t("Off") }}
+                            <span class="auto-dot" aria-hidden="true"></span>
+                            {{ $t("autoUpdateGitShort") }}: {{ gitAutoUpdateOn ? $t("On") : $t("Off") }}
                         </button>
                     </div>
 
@@ -313,6 +313,7 @@ import { BModal } from "bootstrap-vue-next";
 import NetworkInput from "../components/NetworkInput.vue";
 import dotenv from "dotenv";
 import { ref } from "vue";
+import { findContainerStatus } from "../update-ui";
 
 const template = `
 services:
@@ -599,8 +600,7 @@ export default {
         },
 
         updateStatusFor(service) {
-            const result = this.updateStatus.results.find((r) => r.stack === this.stack.name);
-            return result?.containers.find((c) => c.service === service) ?? null;
+            return findContainerStatus(this.updateStatus.results, this.stack.name, service);
         },
 
         setAutoUpdate(service, enabled) {

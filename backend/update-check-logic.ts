@@ -4,6 +4,7 @@
  */
 
 import { RegistryLookupError, parseImageRef } from "./registry-digest";
+import { containerNeedsUpdate } from "../common/update-status";
 
 export type ExecFn = (cmd : string, args : string[], cwd? : string) => Promise<string>;
 
@@ -25,6 +26,9 @@ export interface ContainerUpdate {
     reason? : string;
     localDigest? : string;
     remoteDigest? : string;
+    /** Git repo (relative to the stack folder) this service is built from, when it is behind its upstream */
+    gitRepo? : string;
+    gitBehind? : number;
 }
 
 export interface GitUpdate {
@@ -212,7 +216,7 @@ export function buildStackResult(stack : string, checkedAt : number, containers 
         checkedAt,
         containers,
         git,
-        updateAvailable: containers.some((c) => c.status === "update") || git.some((g) => g.behind > 0),
+        updateAvailable: containers.some((c) => containerNeedsUpdate(c)) || git.some((g) => g.behind > 0),
     };
 }
 
@@ -416,4 +420,19 @@ export async function applyAutoUpdates(
         }
     }
     return applied;
+}
+
+/**
+ * Mark the containers built from a git repo that is behind its upstream.
+ * `serviceRepos` maps service name -> repo root. The container's own status (local build) is
+ * left alone, so auto update never tries to `compose pull` a locally built image.
+ */
+export function attachGitBehind(containers : ContainerUpdate[], git : GitUpdate[], serviceRepos : Record<string, string>) : ContainerUpdate[] {
+    return containers.map((c) => {
+        const repo = serviceRepos[c.service];
+        const g = repo === undefined ? undefined : git.find((x) => x.repo === repo && x.behind > 0);
+        return g ? { ...c,
+            gitRepo: g.repo,
+            gitBehind: g.behind } : c;
+    });
 }

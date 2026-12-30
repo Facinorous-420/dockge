@@ -264,6 +264,31 @@ $shadow-box-padding: 20px;
     line-height: 20px;
 }
 
+// Compact Auto update toggle: a normal secondary button (same height as its neighbours)
+// with a small state dot; the dot lights up and the label turns accent when on.
+.btn.auto-toggle {
+    white-space: nowrap;
+
+    .auto-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        flex: 0 0 auto;
+        border: 1px solid var(--muted-foreground);
+        background-color: transparent;
+    }
+
+    &.is-on {
+        color: var(--success);
+        border-color: color-mix(in srgb, var(--success) 40%, transparent);
+
+        .auto-dot {
+            border-color: var(--success);
+            background-color: var(--success);
+        }
+    }
+}
+
 .btn-primary {
     @include btn-tone(
         var(--primary),

@@ -7,7 +7,7 @@ import { Settings } from "./settings";
 import { Stack } from "./stack";
 import { fetchRemoteDigest } from "./registry-digest";
 import {
-    AutoUpdateFlags, buildStackResult, checkContainers, checkGitRepo, emptyFlags, ExecFn, GitUpdate, isCheckDue,
+    AutoUpdateFlags, attachGitBehind, buildStackResult, checkContainers, checkGitRepo, emptyFlags, ExecFn, GitUpdate, isCheckDue,
     parseComposePs, applyAutoUpdates, StackUpdateResult, setFlagIfEnabled, setAllFlags, KnownStack
 } from "./update-check-logic";
 
@@ -152,10 +152,11 @@ export class UpdateChecker {
         const rows = parseComposePs(await exec("docker", stack.getComposeOptions("ps", "-a", "--format", "json"), stack.path));
         const containers = await checkContainers(exec, rows, stack.path, (image) => fetchRemoteDigest(image));
         const git : GitUpdate[] = [];
+        const serviceRepos = Object.fromEntries(await stack.getGitBuildServiceRepos());
         for (const repo of await stack.getGitBuildRepos()) {
             git.push(await checkGitRepo(exec, repo, path.join(stack.path, repo)));
         }
-        return buildStackResult(stack.name, Date.now(), containers, git);
+        return buildStackResult(stack.name, Date.now(), attachGitBehind(containers, git, serviceRepos), git);
     }
 
     protected async autoUpdate(stackList : Map<string, Stack>) {

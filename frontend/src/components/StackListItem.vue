@@ -1,15 +1,16 @@
 <template>
     <router-link :to="url" :class="{ 'dim' : !stack.isManagedByDockge }" class="item">
+        <span class="update-slot"><span v-if="listBadge.show" class="update-pill tone-warning" :title="listBadge.tooltip || $t('updateAvailable')" data-testid="update-badge">{{ $t("updateShort") }}</span></span>
         <Uptime :stack="stack" :fixed-width="true" class="me-2" />
         <div class="title">
             <span>{{ stackName }}</span>
-            <span v-if="stack.updateAvailable" class="badge bg-warning text-dark ms-2 update-badge" :title="stack.updateInfo" data-testid="update-badge">{{ $t("updateAvailable") }}</span>
         </div>
     </router-link>
 </template>
 
 <script>
 import Uptime from "./Uptime.vue";
+import { stackListBadge } from "../update-ui";
 
 export default {
     components: {
@@ -70,6 +71,9 @@ export default {
         },
         stackName() {
             return this.stack.name;
+        },
+        listBadge() {
+            return stackListBadge(this.stack);
         }
     },
     watch: {
@@ -154,6 +158,33 @@ export default {
         font-size: 12px;
         color: $dark-font-color3;
     }
+}
+
+// Fixed slot so the status badges and names line up whether or not a row has an update
+.update-slot {
+    flex: 0 0 auto;
+    width: 52px;
+    margin-right: 4px;
+}
+
+// Same pill as the status badge (Uptime.vue), warning tone
+.update-pill {
+    display: inline-block;
+    flex: 0 0 auto;
+    border: 1px solid transparent;
+    border-radius: var(--radius-xs);
+    padding: 2px 6px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 16px;
+    text-align: center;
+    vertical-align: middle;
+}
+
+.tone-warning {
+    color: var(--warning);
+    background-color: color-mix(in srgb, var(--warning) 10%, transparent);
+    border-color: color-mix(in srgb, var(--warning) 30%, transparent);
 }
 
 .collapsed {

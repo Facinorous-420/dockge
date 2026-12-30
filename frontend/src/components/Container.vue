@@ -6,9 +6,9 @@
                 <div class="image mb-2">
                     <span class="me-1">{{ imageName }}:</span><span class="tag">{{ imageTag }}</span>
                 </div>
-                <div v-if="!isEditMode && updateStatus && showUpdateStatus" class="mt-2" data-testid="update-status">
-                    <span class="badge me-1" :class="updateStatus.status === 'update' ? 'bg-warning text-dark' : 'bg-secondary'" :title="updateStatus.reason">{{ updateStatusText }}</span>
-                    <span v-if="updateStatus.reason && updateStatus.status !== 'update'" class="form-text">{{ updateStatus.reason }}</span>
+                <div v-if="!isEditMode && badge.kind !== 'none'" class="mt-2" data-testid="update-status">
+                    <span class="badge me-1" :class="badge.kind === 'update' ? 'bg-warning text-dark' : 'bg-secondary'" :title="badge.tooltip">{{ updateStatusText }}</span>
+                    <span v-if="badge.tooltip && badge.kind !== 'update'" class="form-text">{{ badge.tooltip }}</span>
                 </div>
                 <div v-if="!isEditMode">
                     <span class="badge me-1" :class="bgStyle">{{ status }}</span>
@@ -22,15 +22,15 @@
                 <div class="function">
                     <div v-if="!isEditMode && autoUpdateEnabled" class="btn-group me-2" role="group">
                         <button
-                            class="btn"
-                            :class="autoUpdateOn ? 'btn-primary' : 'btn-normal'"
+                            class="btn btn-normal auto-toggle"
+                            :class="{ 'is-on': autoUpdateOn }"
                             :aria-pressed="autoUpdateOn"
                             :title="$t('autoUpdateContainerHint')"
                             data-testid="auto-update-toggle"
                             @click="$emit('set-auto-update', name, !autoUpdateOn)"
                         >
-                            <font-awesome-icon icon="arrows-rotate" class="me-1" />
-                            {{ $t("autoUpdate") }}: {{ autoUpdateOn ? $t("On") : $t("Off") }}
+                            <span class="auto-dot" aria-hidden="true"></span>
+                            {{ $t("autoUpdateShort") }}: {{ autoUpdateOn ? $t("On") : $t("Off") }}
                         </button>
                     </div>
                     <div class="btn-group me-2" role="group">
@@ -211,6 +211,7 @@ import { defineComponent } from "vue";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { parseDockerPort } from "../../../common/util-common";
 import DockerStat from "./DockerStat.vue";
+import { containerBadge } from "../update-ui";
 
 export default defineComponent({
     components: {
@@ -277,8 +278,8 @@ export default defineComponent({
             return list;
         },
 
-        showUpdateStatus() {
-            return this.updateStatus.status !== "current" && this.updateStatus.status !== "skipped";
+        badge() {
+            return containerBadge(this.updateStatus);
         },
 
         updateStatusText() {
@@ -288,7 +289,7 @@ export default defineComponent({
                 unknown: this.$t("updateCheckUnknown"),
                 error: this.$t("updateCheckError"),
             };
-            return map[this.updateStatus.status] ?? this.updateStatus.status;
+            return map[this.badge.kind] ?? this.badge.kind;
         },
 
         bgStyle() {
