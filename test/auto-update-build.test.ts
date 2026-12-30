@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { runStackAutoUpdate, spawnCapped, childEnv, failureTail, AutoUpdateRecord } from "../backend/auto-update";
+import { runStackAutoUpdate, spawnCapped, childEnv, failureTail, scrub, describeTimeout, AutoUpdateRecord } from "../backend/auto-update";
 import { applyAutoUpdates, attachGitBehind, buildAutoUpdateCommands, buildStackResult, emptyFlags, withFlag, ContainerUpdate } from "../backend/update-check-logic";
 import { composeOptions } from "../backend/compose-options";
 import { commandEnv } from "../backend/command-env";
@@ -125,7 +125,7 @@ test("auto update's build command is exactly the manual path's compose options p
         stackEnv: true }), [ "compose", "--env-file", "../global.env", "--env-file", "./.env", "build", "app" ]);
 });
 
-test("the auto update children get the same environment the UI terminal gives docker; git only adds its no-prompt settings", async () => {
+test("the auto update children get the process environment (as docker does from the UI terminal); git only adds its no-prompt settings", async () => {
     assert.deepEqual(childEnv("docker"), commandEnv());
     assert.deepEqual(childEnv("env"), commandEnv());
     const g = childEnv("git");
@@ -136,7 +136,87 @@ test("the auto update children get the same environment the UI terminal gives do
     // A real child: what it sees equals commandEnv()
     const seen = JSON.parse(await spawnCapped(process.execPath, [ "-p", "JSON.stringify(process.env)" ]));
     assert.deepEqual(seen, commandEnv());
-    // And the terminal passes the very same function to the pty
+    // The pty gets no env option, so node-pty uses (and sanitises) process.env as before this PR (see terminal-env.test.ts)
     const term = readFileSync(new URL("../backend/terminal.ts", import.meta.url), "utf-8");
-    assert.match(term, /env: commandEnv\(\)/);
+    assert.doesNotMatch(term, /commandEnv/);
+});
+
+// ---- review round 1 (PR #23): BuildKit lines, secrets, CR, verb ----
+
+const BUILDKIT_FAIL = [
+    "#1 [internal] load build definition from Dockerfile",
+    "#1 transferring dockerfile: 214B done",
+    "#1 DONE 0.0s",
+    "#5 [3/5] RUN npm ci",
+    "#5 0.612 npm ERR! code E404",
+    "#5 0.613 npm ERR! 404 Not Found - GET https://registry.npmjs.org/left-padz - Not found",
+    "#5 1.204 npm ERR! A complete log of this run can be found in: /root/.npm/_logs/x-debug.log",
+    "#5 ERROR: process \"/bin/sh -c npm ci\" did not complete successfully: exit code: 1",
+    "------",
+    " > [3/5] RUN npm ci:",
+    "0.613 npm ERR! 404 Not Found - GET https://registry.npmjs.org/left-padz - Not found",
+    "------",
+    "Dockerfile:4",
+    "failed to solve: process \"/bin/sh -c npm ci\" did not complete successfully: exit code: 1",
+].join("\n");
+
+test("failureTail: keeps the RUN output of a BuildKit failure (without the #N <secs> prefix), drops pure progress lines", () => {
+    const t = failureTail(BUILDKIT_FAIL, 8);
+    assert.match(t, /npm ERR! 404 Not Found/);
+    assert.match(t, /did not complete successfully: exit code: 1/);
+    assert.doesNotMatch(t, /#\d+/);
+    assert.doesNotMatch(t, /DONE|transferring|load build definition/);
+    // progress-only output stays empty
+    assert.equal(failureTail("#1 DONE 0.0s\n#2 CACHED\n#3 [internal] load metadata\n#4 sha256:abc 1MB / 2MB 0.3s\n#5 0.4"), "");
+});
+
+test("failureTail: CR-only progress is split into lines", () => {
+    assert.equal(failureTail("pulling 10%\rpulling 50%\rerror: layer denied"), "error: layer denied");
+    assert.equal(failureTail("a\rb\rc"), "a | b | c");
+});
+
+test("scrub: masks every credential form, keeps the key", () => {
+    const cases : [string, RegExp[]][] = [
+        [ "clone https://user:s3cr3tpass@github.com/o/r.git failed", [ /s3cr3tpass/ ]],
+        [ "clone https://ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/o/r failed", [ /ghp_abcdef/ ]],
+        [ "fetch ?token=abc123DEF456ghi789 failed", [ /abc123DEF456ghi789/ ]],
+        [ "NPM_TOKEN=npm_0123456789abcdefABCDEF npm ci", [ /npm_0123456789/ ]],
+        [ "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig-nature", [ /eyJhbGci/ ]],
+        [ "curl -H \"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.x.y\" url", [ /eyJhbGci/ ]],
+        [ "Authorization: Basic dXNlcjpwYXNzd29yZA==", [ /dXNlcjpw/ ]],
+        [ "got Bearer abcdef0123456789abcdef", [ /abcdef0123456789/ ]],
+        [ "DB_PASSWORD=hunter2hunter2 and passwd: p4ssw0rd!x", [ /hunter2/, /p4ssw0rd/ ]],
+        [ "client_secret=0123456789abcdef0123456789abcdef0123", [ /0123456789abcdef/ ]],
+        [ "api_key=AKIA1234567890ABCDEF apikey: deadbeefdeadbeefdeadbeef", [ /AKIA1234/, /deadbeef/ ]],
+        [ "{\"token\": \"abc.def.ghi\", \"x\": 1}", [ /abc\.def\.ghi/ ]],
+        [ "docker login --password hunter22hunter22 --token abcd1234efgh", [ /hunter22/, /abcd1234/ ]],
+        [ "AUTH=Zm9vOmJhcmJhemJheg==", [ /Zm9vOmJh/ ]],
+    ];
+    for (const [ input, secrets ] of cases) {
+        const out = scrub(input);
+        for (const re of secrets) {
+            assert.doesNotMatch(out, re, `${input} -> ${out}`);
+        }
+        assert.match(out, /\*\*\*/);
+    }
+    assert.match(scrub("NPM_TOKEN=abc12345678"), /^NPM_TOKEN=\*\*\*/);
+    // ordinary text is untouched
+    for (const s of [ "npm ERR! 404 Not Found - GET https://registry.npmjs.org/left-padz", "error: unauthorized: access denied", "Basic information about the author", "git pull failed: not possible to fast-forward", "exit code: 1" ]) {
+        assert.equal(scrub(s), s);
+    }
+});
+
+test("failureTail masks secrets in build output", () => {
+    const t = failureTail("#5 0.2 npm ERR! 404 Not Found\n#5 0.3 npm config set //registry/:_authToken=npm_0123456789abcdefABCDEF\n#5 ERROR: exit code: 1\nNPM_TOKEN=abcdef123456");
+    assert.doesNotMatch(t, /npm_0123456789|abcdef123456/);
+    assert.match(t, /404 Not Found/);
+});
+
+test("describeTimeout names the real compose verb even with --env-file ../global.env", () => {
+    const args = composeOptions("build", [ "app" ], { globalEnv: true,
+        stackEnv: true });
+    assert.equal(describeTimeout("docker", args, 30 * 60 * 1000), "docker build timed out after 30 min");
+    assert.equal(describeTimeout("docker", composeOptions("up", [ "-d", "--no-deps", "app" ], { globalEnv: true,
+        stackEnv: false }), 600000), "docker up timed out after 10 min");
+    assert.equal(describeTimeout("git", [ "-c", "safe.directory=*", "pull", "--ff-only" ], 120000), "git pull timed out after 2 min");
 });

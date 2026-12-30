@@ -10,7 +10,6 @@ import {
 } from "../common/util-common";
 import { sync as commandExistsSync } from "command-exists";
 import { log } from "./log";
-import { commandEnv } from "./command-env";
 
 /**
  * Terminal for running commands, no user interaction
@@ -116,7 +115,6 @@ export class Terminal {
             this._ptyProcess = pty.spawn(this.file, this.args, {
                 name: this.name,
                 cwd: this.cwd,
-                env: commandEnv(),
                 cols: TERMINAL_COLS,
                 rows: this.rows,
             });

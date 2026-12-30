@@ -9,6 +9,7 @@ import { fetchRemoteDigest, fetchIndexChildren, TokenCache } from "./registry-di
 import { createLimiter, createSweepLookup, refreshStacks, sweepStacks } from "./update-sweep";
 import { intervalFromSettings, isCheckDue } from "../common/update-interval";
 import { AutoUpdateRecord, boundAutoLast, logAutoRecord } from "./auto-update";
+import { scrub } from "./scrub";
 import { SKIPPED } from "./update-check-logic";
 import {
     AutoUpdateFlags, attachGitBehind, buildStackResult, checkContainers, checkGitRepo, emptyFlags, ExecFn, GitUpdate,
@@ -311,11 +312,11 @@ export class UpdateChecker {
                 log.info("auto-update", `Updating stack ${name}: images=[${services.join(", ")}] git-built=[${buildServices.join(", ")}] git=${pullGit}`);
                 const message = await stack.autoUpdate(services, buildServices);
                 if (message !== SKIPPED) {
-                    log.info("auto-update", `Updated stack ${name} OK: ${message}`);
+                    log.info("auto-update", `Updated stack ${name} OK: ${scrub(message)}`);
                 }
                 return message;
             },
-            (name, e) => log.error("auto-update", `Failed to update stack ${name}: ${e instanceof Error ? e.message : e}`),
+            (name, e) => log.error("auto-update", `Failed to update stack ${name}: ${scrub(e instanceof Error ? e.message : String(e))}`),
             (name, record) => {
                 if (record.kind === "skipped") {
                     logAutoRecord(log, name, record);

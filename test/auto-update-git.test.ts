@@ -359,7 +359,7 @@ test("the failed status line is red: the rule beats .form-text !important and us
 test("README and the git hint describe the three switches and the refusal reasons", () => {
     const readme = readFileSync(new URL("../README.md", import.meta.url), "utf-8");
     const en = JSON.parse(readFileSync(new URL("../frontend/src/lang/en.json", import.meta.url), "utf-8"));
-    assert.match(readme, /three switches/i);
+    assert.match(readme, /needs \*\*three\*\*/i);
     for (const re of [ /uncommitted changes/, /detached HEAD/, /no upstream/, /diverged/, /Auto update failed: <reason>/, /Auto updated 14:02/ ]) {
         assert.match(readme, re);
     }
@@ -368,4 +368,17 @@ test("README and the git hint describe the three switches and the refusal reason
     assert.match(en.autoUpdateGitHint, /service/i);
     assert.match(en.autoUpdateGitHint, /own/i);
     assert.match(en.autoUpdateGitHint, /uncommitted|detached|diverged/);
+});
+
+test("applyAutoUpdates: the stored/shown failure message has secrets masked, whatever threw", async () => {
+    const records : AutoUpdateRecord[] = [];
+    await applyAutoUpdates([ gitResult([ "app" ]) ], async () => true, async () => both("app"), async () => {
+        throw new Error("docker compose build failed: npm ERR! 404 | NPM_TOKEN=npm_0123456789abcdefABCDEF | Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.x.y | https://u:pw123456@host/r");
+    }, undefined, (_s, rec) => records.push(rec));
+    assert.equal(records[0].kind, "failed");
+    assert.doesNotMatch(records[0].message, /npm_0123456789|eyJhbGci|pw123456/);
+    assert.match(records[0].message, /404/);
+    const ok : AutoUpdateRecord[] = [];
+    await applyAutoUpdates([ gitResult([ "app" ]) ], async () => true, async () => both("app"), async () => "built app (token=abcdef123456)", undefined, (_s, rec) => ok.push(rec));
+    assert.doesNotMatch(ok[0].message, /abcdef123456/);
 });
