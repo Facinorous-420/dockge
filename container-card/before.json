@@ -1,0 +1,624 @@
+[
+ {
+  "theme": "dark",
+  "scenario": "worst",
+  "w": 320,
+  "hits": [
+   "image.mb-2:registry.examp x btn-group.me-2:Auto: On",
+   "image.mb-2:registry.examp x auto-update-toggle:Auto: On",
+   "image.mb-2:registry.examp x btn-group.me-2:Restart Stop",
+   "image.mb-2:registry.examp x btn.btn-normal:Restart"
+  ],
+  "outside": [
+   "btn-group.me-2:Auto: On",
+   "auto-update-toggle:Auto: On"
+  ],
+  "cardW": 296,
+  "cardH": 611,
+  "scrollW": 320,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "dark",
+  "scenario": "worst",
+  "w": 375,
+  "hits": [
+   "image.mb-2:registry.examp x btn-group.me-2:Auto: On",
+   "image.mb-2:registry.examp x auto-update-toggle:Auto: On"
+  ],
+  "outside": [],
+  "cardW": 351,
+  "cardH": 499,
+  "scrollW": 375,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "dark",
+  "scenario": "worst",
+  "w": 768,
+  "hits": [
+   "image.mb-2:registry.examp x btn-group.me-2:Auto: On",
+   "image.mb-2:registry.examp x auto-update-toggle:Auto: On"
+  ],
+  "outside": [],
+  "cardW": 488,
+  "cardH": 330,
+  "scrollW": 768,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "dark",
+  "scenario": "worst",
+  "w": 1024,
+  "hits": [
+   "image.mb-2:registry.examp x btn-group.me-2:Auto: On",
+   "image.mb-2:registry.examp x auto-update-toggle:Auto: On",
+   "image.mb-2:registry.examp x btn-group.me-2:Restart Stop",
+   "image.mb-2:registry.examp x btn.btn-normal:Restart"
+  ],
+  "outside": [],
+  "cardW": 317,
+  "cardH": 566,
+  "scrollW": 1024,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "dark",
+  "scenario": "worst",
+  "w": 1366,
+  "hits": [
+   "image.mb-2:registry.examp x btn-group.me-2:Auto: On",
+   "image.mb-2:registry.examp x auto-update-toggle:Auto: On"
+  ],
+  "outside": [],
+  "cardW": 488,
+  "cardH": 330,
+  "scrollW": 1366,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "dark",
+  "scenario": "worst",
+  "w": 1920,
+  "hits": [],
+  "outside": [],
+  "cardW": 696,
+  "cardH": 266,
+  "scrollW": 1920,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "dark",
+  "scenario": "normal",
+  "w": 320,
+  "hits": [
+   "image.mb-2:nginx:1.27 x btn-group.me-2:Auto: On",
+   "image.mb-2:nginx:1.27 x auto-update-toggle:Auto: On",
+   "image.mb-2:nginx:1.27 x btn-group.me-2:Restart Stop",
+   "image.mb-2:nginx:1.27 x btn.btn-normal:Restart",
+   "update-status:Update availab x btn-group.me-2:Auto: On",
+   "update-status:Update availab x auto-update-toggle:Auto: On",
+   "update-status:Update availab x btn-group.me-2:Restart Stop",
+   "update-status:Update availab x btn.btn-normal:Restart",
+   "badge.me-1.bg-warning:Update availab x btn-group.me-2:Auto: On",
+   "badge.me-1.bg-warning:Update availab x auto-update-toggle:Auto: On",
+   "badge.me-1.bg-warning:Update availab x btn-group.me-2:Restart Stop",
+   "badge.me-1.bg-warning:Update availab x btn.btn-normal:Restart"
+  ],
+  "outside": [
+   "btn-group.me-2:Auto: On",
+   "auto-update-toggle:Auto: On"
+  ],
+  "cardW": 296,
+  "cardH": 160,
+  "scrollW": 320,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "dark",
+  "scenario": "normal",
+  "w": 375,
+  "hits": [
+   "image.mb-2:nginx:1.27 x btn-group.me-2:Auto: On",
+   "image.mb-2:nginx:1.27 x auto-update-toggle:Auto: On",
+   "update-status:Update availab x btn-group.me-2:Auto: On",
+   "update-status:Update availab x auto-update-toggle:Auto: On",
+   "badge.me-1.bg-warning:Update availab x btn-group.me-2:Auto: On",
+   "badge.me-1.bg-warning:Update availab x auto-update-toggle:Auto: On"
+  ],
+  "outside": [],
+  "cardW": 351,
+  "cardH": 137,
+  "scrollW": 375,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "dark",
+  "scenario": "normal",
+  "w": 768,
+  "hits": [
+   "image.mb-2:nginx:1.27 x btn-group.me-2:Auto: On",
+   "image.mb-2:nginx:1.27 x auto-update-toggle:Auto: On",
+   "update-status:Update availab x btn-group.me-2:Auto: On",
+   "update-status:Update availab x auto-update-toggle:Auto: On"
+  ],
+  "outside": [],
+  "cardW": 488,
+  "cardH": 137,
+  "scrollW": 768,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "dark",
+  "scenario": "normal",
+  "w": 1024,
+  "hits": [
+   "image.mb-2:nginx:1.27 x btn-group.me-2:Auto: On",
+   "image.mb-2:nginx:1.27 x auto-update-toggle:Auto: On",
+   "image.mb-2:nginx:1.27 x btn-group.me-2:Restart Stop",
+   "image.mb-2:nginx:1.27 x btn.btn-normal:Restart",
+   "update-status:Update availab x btn-group.me-2:Auto: On",
+   "update-status:Update availab x auto-update-toggle:Auto: On",
+   "update-status:Update availab x btn-group.me-2:Restart Stop",
+   "update-status:Update availab x btn.btn-normal:Restart",
+   "badge.me-1.bg-warning:Update availab x btn-group.me-2:Auto: On",
+   "badge.me-1.bg-warning:Update availab x auto-update-toggle:Auto: On",
+   "badge.me-1.bg-warning:Update availab x btn-group.me-2:Restart Stop",
+   "badge.me-1.bg-warning:Update availab x btn.btn-normal:Restart"
+  ],
+  "outside": [],
+  "cardW": 317,
+  "cardH": 160,
+  "scrollW": 1024,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "dark",
+  "scenario": "normal",
+  "w": 1366,
+  "hits": [
+   "image.mb-2:nginx:1.27 x btn-group.me-2:Auto: On",
+   "image.mb-2:nginx:1.27 x auto-update-toggle:Auto: On",
+   "update-status:Update availab x btn-group.me-2:Auto: On",
+   "update-status:Update availab x auto-update-toggle:Auto: On"
+  ],
+  "outside": [],
+  "cardW": 488,
+  "cardH": 137,
+  "scrollW": 1366,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "dark",
+  "scenario": "normal",
+  "w": 1920,
+  "hits": [],
+  "outside": [],
+  "cardW": 696,
+  "cardH": 137,
+  "scrollW": 1920,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "dark",
+  "scenario": "stopped",
+  "w": 320,
+  "hits": [
+   "image.mb-2:registry.examp x btn-group.me-2:Auto: Off",
+   "image.mb-2:registry.examp x auto-update-toggle:Auto: Off"
+  ],
+  "outside": [],
+  "cardW": 296,
+  "cardH": 737,
+  "scrollW": 320,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "dark",
+  "scenario": "stopped",
+  "w": 375,
+  "hits": [
+   "image.mb-2:registry.examp x btn-group.me-2:Auto: Off",
+   "image.mb-2:registry.examp x auto-update-toggle:Auto: Off"
+  ],
+  "outside": [],
+  "cardW": 351,
+  "cardH": 604,
+  "scrollW": 375,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "dark",
+  "scenario": "stopped",
+  "w": 768,
+  "hits": [],
+  "outside": [],
+  "cardW": 488,
+  "cardH": 393,
+  "scrollW": 768,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "dark",
+  "scenario": "stopped",
+  "w": 1024,
+  "hits": [
+   "image.mb-2:registry.examp x btn-group.me-2:Auto: Off",
+   "image.mb-2:registry.examp x auto-update-toggle:Auto: Off"
+  ],
+  "outside": [],
+  "cardW": 317,
+  "cardH": 671,
+  "scrollW": 1024,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "dark",
+  "scenario": "stopped",
+  "w": 1366,
+  "hits": [],
+  "outside": [],
+  "cardW": 488,
+  "cardH": 393,
+  "scrollW": 1366,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "dark",
+  "scenario": "stopped",
+  "w": 1920,
+  "hits": [],
+  "outside": [],
+  "cardW": 696,
+  "cardH": 308,
+  "scrollW": 1920,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "light",
+  "scenario": "worst",
+  "w": 320,
+  "hits": [
+   "image.mb-2:registry.examp x btn-group.me-2:Auto: On",
+   "image.mb-2:registry.examp x auto-update-toggle:Auto: On",
+   "image.mb-2:registry.examp x btn-group.me-2:Restart Stop",
+   "image.mb-2:registry.examp x btn.btn-normal:Restart"
+  ],
+  "outside": [
+   "btn-group.me-2:Auto: On",
+   "auto-update-toggle:Auto: On"
+  ],
+  "cardW": 296,
+  "cardH": 611,
+  "scrollW": 320,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "light",
+  "scenario": "worst",
+  "w": 375,
+  "hits": [
+   "image.mb-2:registry.examp x btn-group.me-2:Auto: On",
+   "image.mb-2:registry.examp x auto-update-toggle:Auto: On"
+  ],
+  "outside": [],
+  "cardW": 351,
+  "cardH": 499,
+  "scrollW": 375,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "light",
+  "scenario": "worst",
+  "w": 768,
+  "hits": [
+   "image.mb-2:registry.examp x btn-group.me-2:Auto: On",
+   "image.mb-2:registry.examp x auto-update-toggle:Auto: On"
+  ],
+  "outside": [],
+  "cardW": 488,
+  "cardH": 330,
+  "scrollW": 768,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "light",
+  "scenario": "worst",
+  "w": 1024,
+  "hits": [
+   "image.mb-2:registry.examp x btn-group.me-2:Auto: On",
+   "image.mb-2:registry.examp x auto-update-toggle:Auto: On",
+   "image.mb-2:registry.examp x btn-group.me-2:Restart Stop",
+   "image.mb-2:registry.examp x btn.btn-normal:Restart"
+  ],
+  "outside": [],
+  "cardW": 317,
+  "cardH": 566,
+  "scrollW": 1024,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "light",
+  "scenario": "worst",
+  "w": 1366,
+  "hits": [
+   "image.mb-2:registry.examp x btn-group.me-2:Auto: On",
+   "image.mb-2:registry.examp x auto-update-toggle:Auto: On"
+  ],
+  "outside": [],
+  "cardW": 488,
+  "cardH": 330,
+  "scrollW": 1366,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "light",
+  "scenario": "worst",
+  "w": 1920,
+  "hits": [],
+  "outside": [],
+  "cardW": 696,
+  "cardH": 266,
+  "scrollW": 1920,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "light",
+  "scenario": "normal",
+  "w": 320,
+  "hits": [
+   "image.mb-2:nginx:1.27 x btn-group.me-2:Auto: On",
+   "image.mb-2:nginx:1.27 x auto-update-toggle:Auto: On",
+   "image.mb-2:nginx:1.27 x btn-group.me-2:Restart Stop",
+   "image.mb-2:nginx:1.27 x btn.btn-normal:Restart",
+   "update-status:Update availab x btn-group.me-2:Auto: On",
+   "update-status:Update availab x auto-update-toggle:Auto: On",
+   "update-status:Update availab x btn-group.me-2:Restart Stop",
+   "update-status:Update availab x btn.btn-normal:Restart",
+   "badge.me-1.bg-warning:Update availab x btn-group.me-2:Auto: On",
+   "badge.me-1.bg-warning:Update availab x auto-update-toggle:Auto: On",
+   "badge.me-1.bg-warning:Update availab x btn-group.me-2:Restart Stop",
+   "badge.me-1.bg-warning:Update availab x btn.btn-normal:Restart"
+  ],
+  "outside": [
+   "btn-group.me-2:Auto: On",
+   "auto-update-toggle:Auto: On"
+  ],
+  "cardW": 296,
+  "cardH": 160,
+  "scrollW": 320,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "light",
+  "scenario": "normal",
+  "w": 375,
+  "hits": [
+   "image.mb-2:nginx:1.27 x btn-group.me-2:Auto: On",
+   "image.mb-2:nginx:1.27 x auto-update-toggle:Auto: On",
+   "update-status:Update availab x btn-group.me-2:Auto: On",
+   "update-status:Update availab x auto-update-toggle:Auto: On",
+   "badge.me-1.bg-warning:Update availab x btn-group.me-2:Auto: On",
+   "badge.me-1.bg-warning:Update availab x auto-update-toggle:Auto: On"
+  ],
+  "outside": [],
+  "cardW": 351,
+  "cardH": 137,
+  "scrollW": 375,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "light",
+  "scenario": "normal",
+  "w": 768,
+  "hits": [
+   "image.mb-2:nginx:1.27 x btn-group.me-2:Auto: On",
+   "image.mb-2:nginx:1.27 x auto-update-toggle:Auto: On",
+   "update-status:Update availab x btn-group.me-2:Auto: On",
+   "update-status:Update availab x auto-update-toggle:Auto: On"
+  ],
+  "outside": [],
+  "cardW": 488,
+  "cardH": 137,
+  "scrollW": 768,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "light",
+  "scenario": "normal",
+  "w": 1024,
+  "hits": [
+   "image.mb-2:nginx:1.27 x btn-group.me-2:Auto: On",
+   "image.mb-2:nginx:1.27 x auto-update-toggle:Auto: On",
+   "image.mb-2:nginx:1.27 x btn-group.me-2:Restart Stop",
+   "image.mb-2:nginx:1.27 x btn.btn-normal:Restart",
+   "update-status:Update availab x btn-group.me-2:Auto: On",
+   "update-status:Update availab x auto-update-toggle:Auto: On",
+   "update-status:Update availab x btn-group.me-2:Restart Stop",
+   "update-status:Update availab x btn.btn-normal:Restart",
+   "badge.me-1.bg-warning:Update availab x btn-group.me-2:Auto: On",
+   "badge.me-1.bg-warning:Update availab x auto-update-toggle:Auto: On",
+   "badge.me-1.bg-warning:Update availab x btn-group.me-2:Restart Stop",
+   "badge.me-1.bg-warning:Update availab x btn.btn-normal:Restart"
+  ],
+  "outside": [],
+  "cardW": 317,
+  "cardH": 160,
+  "scrollW": 1024,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "light",
+  "scenario": "normal",
+  "w": 1366,
+  "hits": [
+   "image.mb-2:nginx:1.27 x btn-group.me-2:Auto: On",
+   "image.mb-2:nginx:1.27 x auto-update-toggle:Auto: On",
+   "update-status:Update availab x btn-group.me-2:Auto: On",
+   "update-status:Update availab x auto-update-toggle:Auto: On"
+  ],
+  "outside": [],
+  "cardW": 488,
+  "cardH": 137,
+  "scrollW": 1366,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "light",
+  "scenario": "normal",
+  "w": 1920,
+  "hits": [],
+  "outside": [],
+  "cardW": 696,
+  "cardH": 137,
+  "scrollW": 1920,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "light",
+  "scenario": "stopped",
+  "w": 320,
+  "hits": [
+   "image.mb-2:registry.examp x btn-group.me-2:Auto: Off",
+   "image.mb-2:registry.examp x auto-update-toggle:Auto: Off"
+  ],
+  "outside": [],
+  "cardW": 296,
+  "cardH": 737,
+  "scrollW": 320,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "light",
+  "scenario": "stopped",
+  "w": 375,
+  "hits": [
+   "image.mb-2:registry.examp x btn-group.me-2:Auto: Off",
+   "image.mb-2:registry.examp x auto-update-toggle:Auto: Off"
+  ],
+  "outside": [],
+  "cardW": 351,
+  "cardH": 604,
+  "scrollW": 375,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "light",
+  "scenario": "stopped",
+  "w": 768,
+  "hits": [],
+  "outside": [],
+  "cardW": 488,
+  "cardH": 393,
+  "scrollW": 768,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "light",
+  "scenario": "stopped",
+  "w": 1024,
+  "hits": [
+   "image.mb-2:registry.examp x btn-group.me-2:Auto: Off",
+   "image.mb-2:registry.examp x auto-update-toggle:Auto: Off"
+  ],
+  "outside": [],
+  "cardW": 317,
+  "cardH": 671,
+  "scrollW": 1024,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "light",
+  "scenario": "stopped",
+  "w": 1366,
+  "hits": [],
+  "outside": [],
+  "cardW": 488,
+  "cardH": 393,
+  "scrollW": 1366,
+  "btnHeights": [
+   36
+  ]
+ },
+ {
+  "theme": "light",
+  "scenario": "stopped",
+  "w": 1920,
+  "hits": [],
+  "outside": [],
+  "cardW": 696,
+  "cardH": 308,
+  "scrollW": 1920,
+  "btnHeights": [
+   36
+  ]
+ }
+]
